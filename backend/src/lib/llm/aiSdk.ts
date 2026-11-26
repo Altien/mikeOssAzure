@@ -914,6 +914,14 @@ export async function streamAiSdk(
             params.callbacks?.onReasoningBlockEnd?.();
           }
           break;
+        case "tool-input-start":
+          if (!part.providerExecuted) {
+            params.callbacks?.onToolInputStart?.({
+              id: part.id,
+              name: part.toolName,
+            });
+          }
+          break;
         case "tool-call": {
           // Tool arguments are output too if the step ends without usage.
           if (!meter?.reservation) meter?.observeOutput(JSON.stringify(part.input));
