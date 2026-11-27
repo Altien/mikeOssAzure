@@ -45,6 +45,8 @@ import {
   planningRestartNotice,
   recoveryReasoningLevel,
 } from "./lengthContinuation";
+import { logEvent } from "../log";
+import { safeError } from "../safeError";
 
 installProviderWarningLogger();
 
@@ -411,6 +413,9 @@ function toAiSdkTools(
   sdk?: Pick<typeof AiSdk, "jsonSchema" | "tool">,
   onRunToolsFailure?: (error: unknown) => void,
   inputChecker?: ToolInputChecker,
+  /** Tools left without an executor are still defined, so the model's
+   *  earlier calls to them stay valid history, but nothing runs them. */
+  canExecute: (name: string) => boolean = () => true,
 ): ToolSet | undefined {
   if (!schemas.length) return undefined;
   if (!sdk) throw new Error("AI SDK tool helpers are unavailable.");
@@ -433,7 +438,7 @@ function toAiSdkTools(
           schema.function.parameters as never,
           validate ? { validate } : undefined,
         ),
-        ...(batcher
+        ...(batcher && canExecute(schema.function.name)
           ? {
               execute: (
                 input: Record<string, unknown>,
@@ -741,6 +746,12 @@ export async function streamAiSdk(
   // left in this turn's bound and reasoning lowered where that is safe.
   const startStream = (options: Parameters<typeof sdk.streamText>[0]) => {
     const first = sdk.streamText(options);
+    // The last call made and the messages it was sent, so the follow-up step
+    // continues the conversation the answer actually ended with.
+    let last: { messages: readonly AiSdk.ModelMessage[]; call: ReturnType<typeof sdk.streamText> } = {
+      messages: cacheHints.messages,
+      call: first,
+    };
     const stream = continueAfterLength(first, (messages, kind) => {
       // A cut-off reasoning block may never have received its end part, and
       // the next call can reuse its id; close it so the UI starts afresh.
@@ -764,16 +775,18 @@ export async function streamAiSdk(
                 : {}),
             }
           : {};
-        return sdk.streamText({
+        const recovery = sdk.streamText({
           ...options,
           ...reasoningOptions,
           system,
           messages,
           stopWhen: sdk.stepCountIs(Math.max(1, Math.max(0, maxIterations) + 1 - stepsBefore)),
         } as typeof options);
+        last = { messages: messages as AiSdk.ModelMessage[], call: recovery };
+        return recovery;
       }
       // The cast only bridges AI SDK's prompt-or-messages union.
-      return sdk.streamText({
+      const continuation = sdk.streamText({
         ...options,
         system,
         messages,
@@ -781,8 +794,14 @@ export async function streamAiSdk(
         toolChoice: "none",
         stopWhen: sdk.stepCountIs(1),
       } as typeof options);
+      last = { messages: messages as AiSdk.ModelMessage[], call: continuation };
+      return continuation;
     }, cacheHints.messages);
-    return { stream };
+    const conversation = async (): Promise<AiSdk.ModelMessage[]> => [
+      ...last.messages,
+      ...(await last.call.responseMessages),
+    ];
+    return { stream, conversation };
   };
 
   const callStartedAt = Date.now();
@@ -797,23 +816,23 @@ export async function streamAiSdk(
     metered: !!meter?.reservation,
   });
   try {
-    const result = startStream({
+    // Everything but the conversation, its tools and its step limits, shared
+    // by the answer and its follow-up step. Dev: usage metering (budget-hold
+    // retries, onChunk/onStepFinish) is part of the shared options, so the
+    // follow-up step is metered like any other step.
+    const callOptions = {
       model: sdk.wrapLanguageModel({
         model: config.model,
         middleware: [providerDeadlines(params.callbacks?.onActivity), quotaRefusalRetries()],
       }),
       system: params.systemPrompt,
-      messages: cacheHints.messages,
       ...(Object.keys(providerOptions).length
         ? { providerOptions }
         : {}),
-      tools,
       maxOutputTokens,
       // Budget holds cover one wire request per step; opaque SDK retries could
       // spend twice without another reservation when a response is lost.
       ...(meter?.reservation ? { maxRetries: 0 } : {}),
-      // Dev final synthesis step remains tool-disabled.
-      stopWhen: sdk.stepCountIs(Math.max(0, maxIterations) + 1),
       abortSignal: internalAbort.signal,
       reasoning:
         config.provider === "kimi" || config.supportsReasoning === false
@@ -836,35 +855,49 @@ export async function streamAiSdk(
         },
         onStepFinish: ({ usage, response }: { usage: Parameters<LlmUsageMeter["addStep"]>[0]; response?: { id?: string } }) => meter.addStep(usage, response?.id),
       } : {}),
+    };
+    // Dev: every step's messages are fitted to the context budget and its
+    // credit hold taken before it is sent (the answer's steps and the
+    // follow-up step alike).
+    const fitStep = async (messages: AiSdk.ModelMessage[], system: unknown) => {
+      const fixedTokens = estimateTokens(system) + toolTokens;
+      const fitted = await fitMessagesToBudget({
+        messages,
+        fixedTokens,
+        budget: inputBudget,
+        label: config.label,
+        modelId: config.modelId,
+        summarize,
+      });
+      condensed.summarizedTurns += fitted.summarizedTurns;
+      condensed.shortenedToolResults += fitted.shortenedToolResults;
+      // Logged here, not in contextBudget.ts, which stays import-free.
+      if (fitted.messages !== messages && log().debugEnabled()) {
+        log().debug("llm.context_fit", {
+          model: config.modelId,
+          budget: inputBudget,
+          fixedTokens,
+          totalTokens: fixedTokens + estimateTokens(fitted.messages),
+          shortenedToolResults: fitted.shortenedToolResults,
+          summarizedTurns: fitted.summarizedTurns,
+        });
+      }
+      await meter?.beforeStep({ system, messages: fitted.messages, tools: params.tools ?? [] });
+      return fitted.messages;
+    };
+    const result = startStream({
+      ...callOptions,
+      messages: cacheHints.messages,
+      tools,
+      // Dev final synthesis step remains tool-disabled.
+      stopWhen: sdk.stepCountIs(Math.max(0, maxIterations) + 1),
       prepareStep: async ({ steps, stepNumber, messages, instructions }: { steps: Array<{ toolCalls: Array<{ toolName: string }> }>; stepNumber: number; messages: AiSdk.ModelMessage[]; instructions?: unknown }) => {
         const system = config.courtlistenerCitationReminder && usesCourtlistenerTool(steps)
           ? `${params.systemPrompt}\n\n${COURTLISTENER_CITATION_REMINDER}` : instructions ?? params.systemPrompt;
-        const fixedTokens = estimateTokens(system) + toolTokens;
-        const fitted = await fitMessagesToBudget({
-          messages,
-          fixedTokens,
-          budget: inputBudget,
-          label: config.label,
-          modelId: config.modelId,
-          summarize,
-        });
-        condensed.summarizedTurns += fitted.summarizedTurns;
-        condensed.shortenedToolResults += fitted.shortenedToolResults;
-        // Logged here, not in contextBudget.ts, which stays import-free.
-        if (fitted.messages !== messages && log().debugEnabled()) {
-          log().debug("llm.context_fit", {
-            model: config.modelId,
-            budget: inputBudget,
-            fixedTokens,
-            totalTokens: fixedTokens + estimateTokens(fitted.messages),
-            shortenedToolResults: fitted.shortenedToolResults,
-            summarizedTurns: fitted.summarizedTurns,
-          });
-        }
-        await meter?.beforeStep({ system, messages: fitted.messages, tools: params.tools ?? [] });
+        const fittedMessages = await fitStep(messages, system);
         return ({
         // The override carries forward, so later steps start from it.
-        ...(fitted.messages !== messages ? { messages: fitted.messages } : {}),
+        ...(fittedMessages !== messages ? { messages: fittedMessages } : {}),
         ...(stepsBefore + steps.length >= Math.max(0, maxIterations)
           ? { activeTools: [], toolChoice: "none" as const }
           : {}),
@@ -877,24 +910,49 @@ export async function streamAiSdk(
       },
     });
 
+    const logRaw = (payload: unknown) => {
+      logRawLlmStream({
+        provider: config.provider,
+        model: config.modelId,
+        iteration: Math.max(0, iteration - 1),
+        label: "ai_sdk_raw",
+        payload,
+      });
+      rawStreamRecorder?.record({
+        iteration: Math.max(0, iteration - 1),
+        label: "ai_sdk_raw",
+        payload,
+      });
+    };
+    const forwardUsage = (
+      part: Extract<AiSdk.TextStreamPart<ToolSet>, { type: "finish-step" }>,
+    ) => {
+      if (
+        part.usage.inputTokens === undefined &&
+        part.usage.outputTokens === undefined
+      ) {
+        return;
+      }
+      params.callbacks?.onUsage?.(
+        {
+          inputTokens: part.usage.inputTokens ?? 0,
+          outputTokens: part.usage.outputTokens ?? 0,
+          ...(part.usage.inputTokenDetails?.cacheReadTokens !== undefined &&
+            { cacheReadTokens: part.usage.inputTokenDetails.cacheReadTokens }),
+          ...(part.usage.inputTokenDetails?.cacheWriteTokens !== undefined &&
+            { cacheWriteTokens: part.usage.inputTokenDetails.cacheWriteTokens }),
+        },
+        part.finishReason,
+      );
+    };
+
     for await (const part of result.stream) {
       switch (part.type) {
         case "start-step":
           iteration += 1;
           break;
         case "raw":
-          logRawLlmStream({
-            provider: config.provider,
-            model: config.modelId,
-            iteration: Math.max(0, iteration - 1),
-            label: "ai_sdk_raw",
-            payload: part.rawValue,
-          });
-          rawStreamRecorder?.record({
-            iteration: Math.max(0, iteration - 1),
-            label: "ai_sdk_raw",
-            payload: part.rawValue,
-          });
+          logRaw(part.rawValue);
           break;
         case "text-delta":
           fullText += part.text;
@@ -975,22 +1033,7 @@ export async function streamAiSdk(
           }
           break;
         case "finish-step":
-          if (
-            part.usage.inputTokens !== undefined ||
-            part.usage.outputTokens !== undefined
-          ) {
-            params.callbacks?.onUsage?.(
-              {
-                inputTokens: part.usage.inputTokens ?? 0,
-                outputTokens: part.usage.outputTokens ?? 0,
-                ...(part.usage.inputTokenDetails?.cacheReadTokens !== undefined &&
-                  { cacheReadTokens: part.usage.inputTokenDetails.cacheReadTokens }),
-                ...(part.usage.inputTokenDetails?.cacheWriteTokens !== undefined &&
-                  { cacheWriteTokens: part.usage.inputTokenDetails.cacheWriteTokens }),
-              },
-              part.finishReason,
-            );
-          }
+          forwardUsage(part);
           lastFinishReason = part.finishReason;
           lastRawFinishReason = part.rawFinishReason;
           log().debug("llm.step.finish", {
@@ -1055,19 +1098,132 @@ export async function streamAiSdk(
     // function returns whatever text happened to accumulate. That renders as
     // a bare "Completed in N steps" with no answer and no error, which is
     // indistinguishable from the model having nothing to say. Name it instead.
+    const halted = stopNotice(
+      iteration,
+      maxIterations,
+      lastFinishReason,
+      lastRawFinishReason,
+    );
     const notice =
-      stopNotice(
-        iteration,
-        maxIterations,
-        lastFinishReason,
-        lastRawFinishReason,
-      ) +
+      halted +
       planningRestartNotice(planningRestarts) +
       contextNotice(condensed.summarizedTurns, condensed.shortenedToolResults);
     if (notice) {
       fullText += notice;
       if (params.callbacks?.onStopNotice) params.callbacks.onStopNotice(notice);
       else params.callbacks?.onContentDelta?.(notice);
+    }
+
+    // Only an answer the model finished on its own is checked: one cut off
+    // or halted is already explained by its notice. Dev: only the stop
+    // notice counts here; dev's planning-restart and context-condensed
+    // notices describe a finished answer, which is still checked.
+    const followUp =
+      !halted && lastFinishReason === "stop" ? params.followUp?.(fullText) : null;
+    if (followUp && functionTools?.[followUp.tool]) {
+      try {
+        const followUpTools = toAiSdkTools(
+          params.tools ?? [],
+          params.runTools,
+          sdk,
+          (error) => {
+            runToolsFailure.first ??= { error };
+            internalAbort.abort();
+          },
+          inputChecker,
+          (name) => name === followUp.tool,
+        );
+        const followUpResult = sdk.streamText({
+          ...callOptions,
+          // Dev: the conversation the last call of the answer ended with
+          // (after any length continuation or recovery; see startStream).
+          messages: [
+            ...(await result.conversation()),
+            { role: "user", content: followUp.instruction },
+          ],
+          tools: webSearch
+            ? { ...followUpTools, [PROVIDER_WEB_SEARCH_TOOL]: webSearch.tool }
+            : followUpTools,
+          // The step's tool runs; the model is not asked again.
+          stopWhen: sdk.stepCountIs(1),
+          // Dev: fit to the context budget and take the step's credit hold.
+          prepareStep: async ({ messages }: { messages: AiSdk.ModelMessage[] }) => {
+            const fittedMessages = await fitStep(messages, params.systemPrompt);
+            return fittedMessages !== messages ? { messages: fittedMessages } : {};
+          },
+        });
+        // Only the step's own tool and its usage are forwarded: its text
+        // and reasoning come after the finished answer and are not part of
+        // it, and no other tool runs in it.
+        for await (const part of followUpResult.stream) {
+          const ownTool =
+            "toolName" in part &&
+            part.toolName === followUp.tool &&
+            !part.providerExecuted;
+          switch (part.type) {
+            case "start-step":
+              iteration += 1;
+              break;
+            case "raw":
+              logRaw(part.rawValue);
+              break;
+            // Dev: the step's output is still metered when the provider
+            // reports no usage, as in the answer's steps.
+            case "text-delta":
+            case "reasoning-delta":
+              if (!meter?.reservation) meter?.observeOutput(part.text);
+              break;
+            case "tool-input-start":
+              if (ownTool) {
+                params.callbacks?.onToolInputStart?.({
+                  id: part.id,
+                  name: part.toolName,
+                });
+              }
+              break;
+            case "tool-call":
+              if (!meter?.reservation) meter?.observeOutput(JSON.stringify(part.input));
+              if (ownTool) {
+                params.callbacks?.onToolCallStart?.({
+                  id: part.toolCallId,
+                  name: part.toolName,
+                  input: normalizeToolInput(part.input),
+                  ...(part.invalid ? { invalid: true as const } : {}),
+                });
+              }
+              break;
+            case "finish-step":
+              forwardUsage(part);
+              // Usage ledger (issue 015): one provider request per step.
+              if (!meter?.reservation) meter?.addStep(part.usage, part.response?.id);
+              break;
+            case "tool-error":
+              if (
+                part.providerExecuted ||
+                (part as { dynamic?: boolean }).dynamic === true
+              ) {
+                break;
+              }
+              throw part.error;
+            case "error":
+              throw part.error;
+            case "abort": {
+              const error = new Error(part.reason || "Stream aborted.");
+              error.name = "AbortError";
+              throw error;
+            }
+          }
+        }
+      } catch (error) {
+        // A stop the user asked for still ends the turn. Any other failure
+        // leaves the finished answer as it is.
+        if (params.abortSignal?.aborted) throw error;
+        runToolsFailure.first = null;
+        logEvent("warn", "llm/follow-up", "follow-up step failed; answer kept", {
+          provider: config.provider,
+          category: safeError(error).category,
+        });
+      }
     }
     log().debug("llm.call.finish", {
       model: config.modelId,
