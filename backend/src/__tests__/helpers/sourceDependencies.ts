@@ -159,13 +159,15 @@ export function dependencyGraph(repoRoot: string, apps: string[], packagesDir = 
         if (visited.has(key))
             continue;
         visited.add(key);
-        const targets = edges.get(relative(repoRoot, file)) ?? new Set<string>();
-        edges.set(relative(repoRoot, file), targets);
+        // Dev: POSIX keys, so expectations and allowlists hold on Windows too.
+        const fileKey = relative(repoRoot, file).split(sep).join("/");
+        const targets = edges.get(fileKey) ?? new Set<string>();
+        edges.set(fileKey, targets);
         for (const dependency of dependencies(readFileSync(file, "utf8"), file)) {
             const target = resolveDependency(file, dependency.specifier, context.root, context.paths);
             if (!target || !within(repoRoot, target) || target.split(sep).includes("node_modules"))
                 continue;
-            targets.add(relative(repoRoot, target));
+            targets.add(relative(repoRoot, target).split(sep).join("/"));
             queue.push({ file: target, context });
         }
     }

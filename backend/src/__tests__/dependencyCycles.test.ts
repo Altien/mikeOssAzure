@@ -10,7 +10,10 @@ import {
     resolveDependency,
 } from "./helpers/sourceDependencies";
 const ROOT = resolve(__dirname, "../../..");
-const APPS = ["backend", "frontend", "word-addin", "desktop"];
+// Upstream divergence (sync-log: df7cbc63): Dev does not ship desktop/, and its
+// local/schema.js loads Dev's numbered migration runner by a runtime path,
+// which this literal-only analyser cannot follow.
+const APPS = ["backend", "frontend", "word-addin"];
 beforeAll(loadSourceParser);
 /** A throwaway repository: `files` maps repo-relative paths to contents. */
 function repository(files: Record<string, string>) {
