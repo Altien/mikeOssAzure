@@ -1400,7 +1400,7 @@ export default function ProjectAssistantChatPage() {
                         onDrop={handleExplorerFileDrop}
                     >
                         {/* Explorer header */}
-                        <div className="flex h-12 shrink-0 items-center justify-between px-3">
+                        <div className="flex h-10 shrink-0 items-center justify-between px-3">
                             <span className="text-xs text-gray-700">
                                 Explorer
                             </span>
@@ -1567,7 +1567,7 @@ export default function ProjectAssistantChatPage() {
                         LIQUID_GLASS_FLAT_CLASS,
                     )}
                 >
-                    <div className="flex h-12 shrink-0 items-center justify-center px-1">
+                    <div className="flex h-10 shrink-0 items-center justify-center px-1">
                         <button
                             onClick={() => setExplorerCollapsed(false)}
                             title="Expand explorer"
