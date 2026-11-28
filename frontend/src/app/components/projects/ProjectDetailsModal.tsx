@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Users } from "lucide-react";
+import type { ProjectLabel } from "@mike/contracts";
 import { Modal } from "@/app/components/modals/Modal";
 import { ModalSelect } from "@/app/components/modals/ModalSelect";
 import {
@@ -15,22 +16,25 @@ import type {
 } from "@/app/components/shared/types";
 import { listOrgs, type Org } from "@/app/lib/mikeApi";
 import { userFacingApiError } from "@/app/lib/userFacingError";
-import { ProjectPracticeField } from "./ProjectPracticeField";
+import { ProjectLabelFields } from "./ProjectGroupingLabels";
 
 const PERSONAL_WORKSPACE = "__personal__";
+const NO_LABELS: ProjectLabel[] = [];
+
+export interface ProjectDetailsValues {
+    name: string;
+    cmNumber: string;
+    labels?: ProjectLabel[];
+    /** Sent only for an organization's project, and only when changed. */
+    visibility?: ContentVisibility;
+}
 
 interface ProjectDetailsModalProps {
     open: boolean;
     project: Project | null;
     canEdit: boolean;
     onClose: () => void;
-    onSave: (values: {
-        name: string;
-        cmNumber: string;
-        practice: string;
-        /** Sent only for an organization's project, and only when changed. */
-        visibility?: ContentVisibility;
-    }) => Promise<void>;
+    onSave: (values: ProjectDetailsValues) => Promise<void>;
     onShareProject?: () => void;
 }
 
@@ -44,7 +48,7 @@ export function ProjectDetailsModal({
 }: ProjectDetailsModalProps) {
     const [nameDraft, setNameDraft] = useState("");
     const [cmDraft, setCmDraft] = useState("");
-    const [practiceDraft, setPracticeDraft] = useState("");
+    const [labelDraft, setLabelDraft] = useState<ProjectLabel[]>(NO_LABELS);
     const [visibilityDraft, setVisibilityDraft] =
         useState<ContentVisibility>("private");
     const [orgs, setOrgs] = useState<Org[]>([]);
@@ -54,7 +58,7 @@ export function ProjectDetailsModal({
     const projectId = project?.id ?? null;
     const projectName = project?.name ?? "";
     const projectCmNumber = project?.cm_number ?? "";
-    const projectPractice = project?.practice ?? "";
+    const projectLabels = project?.labels ?? NO_LABELS;
     const projectVisibility: ContentVisibility =
         project?.visibility ?? "private";
 
@@ -62,7 +66,7 @@ export function ProjectDetailsModal({
         if (!open || !projectId) return;
         setNameDraft(projectName);
         setCmDraft(projectCmNumber);
-        setPracticeDraft(projectPractice);
+        setLabelDraft(projectLabels);
         setVisibilityDraft(projectVisibility);
         setSaved(false);
         setError(null);
@@ -71,7 +75,7 @@ export function ProjectDetailsModal({
         projectId,
         projectName,
         projectCmNumber,
-        projectPractice,
+        projectLabels,
         projectVisibility,
     ]);
 
@@ -92,17 +96,21 @@ export function ProjectDetailsModal({
 
     const trimmedName = nameDraft.trim();
     const trimmedCm = cmDraft.trim();
-    const trimmedPractice = practiceDraft.trim();
+    const labelsChanged = labelDraft.length !== projectLabels.length || labelDraft.some(
+        ({ dimension, value }) => !projectLabels.some(
+            (label) => label.dimension === dimension && label.value === value,
+        ),
+    );
     const hasChanges = useMemo(() => {
         if (!project) return false;
         return (
             trimmedName !== project.name ||
             trimmedCm !== (project.cm_number ?? "") ||
-            trimmedPractice !== (project.practice ?? "") ||
+            labelsChanged ||
             (!!project.org_id &&
                 visibilityDraft !== (project.visibility ?? "private"))
         );
-    }, [project, trimmedCm, trimmedName, trimmedPractice, visibilityDraft]);
+    }, [project, trimmedCm, trimmedName, labelsChanged, visibilityDraft]);
 
     // The select falls back to rendering its raw value when no option matches,
     // so a failed (or still pending) listOrgs used to show the organization's
@@ -135,10 +143,7 @@ export function ProjectDetailsModal({
             await onSave({
                 name: trimmedName,
                 cmNumber: trimmedCm,
-                practice:
-                    trimmedPractice && trimmedPractice !== "Other"
-                        ? trimmedPractice
-                        : "",
+                ...(labelsChanged ? { labels: labelDraft } : {}),
                 ...(project?.org_id &&
                 visibilityDraft !== (project.visibility ?? "private")
                     ? { visibility: visibilityDraft }
@@ -188,7 +193,7 @@ export function ProjectDetailsModal({
             }
             cancelAction={canEdit ? undefined : false}
         >
-            <div className="flex min-h-0 flex-1 flex-col gap-6 py-1">
+            <div data-modal-scroll="vertical" className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto py-1">
                 <div>
                     <FieldLabel htmlFor="project-details-name">
                         Project name
@@ -226,21 +231,18 @@ export function ProjectDetailsModal({
                     />
                 </div>
 
-                <div>
-                    <FieldLabel htmlFor="project-details-practice">
-                        Practice
-                    </FieldLabel>
-                    <ProjectPracticeField
-                        id="project-details-practice"
-                        value={practiceDraft}
-                        onChange={(value) => {
-                            setPracticeDraft(value);
-                            setSaved(false);
-                            setError(null);
-                        }}
-                        disabled={!canEdit || saving}
-                    />
-                </div>
+                <ProjectLabelFields
+                    key={project.id}
+                    labels={labelDraft}
+                    legacyPractice={project.practice}
+                    onChange={(next) => {
+                        setLabelDraft(next);
+                        setSaved(false);
+                        setError(null);
+                    }}
+                    readOnly={!canEdit}
+                    saving={saving}
+                />
 
                 <div>
                     <FieldLabel htmlFor="project-details-org">

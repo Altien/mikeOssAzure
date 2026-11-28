@@ -18,6 +18,8 @@
 //   projects.chats.ts      — list a project's chats
 
 export { normalizeOptionalString } from "./projects.shared";
+export { PROJECT_LABEL_DIMENSION_KEYS } from "./projects.overview";
+export { normalizeProjectLabels } from "./projects.labels";
 
 export {
   getProjectsOverview,
@@ -57,5 +59,5 @@ export {
 
 export { listProjectChats } from "./projects.chats";
 
-export { deleteProjectsByIds } from "./projects.lifecycle";
+export { deleteProjectsByIds, discardFailedDemoCatalogueProject } from "./projects.lifecycle";
 export { buildProjectExportManifest, projectManifestFilename } from "./projects.export";

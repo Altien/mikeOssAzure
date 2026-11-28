@@ -139,6 +139,7 @@ interface Props {
     onAuthorityTraceOpen?: (runId: string) => void;
     /** Dev: enables "Report issue" for a saved response. */
     reportIssue?: { chatId: string; messageId: string; hasProject: boolean };
+    replyAction?: ReactNode;
 }
 
 function AssistantMessageImpl({
@@ -164,6 +165,7 @@ function AssistantMessageImpl({
     resolvedEditStatuses,
     onAuthorityTraceOpen,
     reportIssue,
+    replyAction,
 }: Props) {
     const contentDivRef = useRef<HTMLDivElement | null>(null);
     const [isCopied, setIsCopied] = useState(false);
@@ -1341,6 +1343,7 @@ function AssistantMessageImpl({
                             />
                         </>
                     )}
+                    {!isStreaming && !awaitingInput && replyAction}
                     {!isStreaming && answerDetails?.type === "response_details" && (
                         <span className="ml-auto min-w-0 text-right font-serif text-sm text-gray-400 [overflow-wrap:anywhere]">
                             {responseDetailsText(answerDetails, subagentUsage(events ?? []))}

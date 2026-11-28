@@ -6,6 +6,7 @@ import {
   maxOutputTokensFor,
   COMPLETION_REASONING_HEADROOM_TOKENS,
   type AiSdkAdapterConfig,
+  type CompletionJsonSchema,
 } from "./aiSdk";
 import {
   azureClientTarget,
@@ -61,6 +62,7 @@ import type {
 import {
   meterLlmCall,
   type LlmCallDescriptor,
+  type LlmUsageEvent,
   type LlmUsageMeter,
 } from "./usage";
 import { resolveSecret, resolveProviderSecret, resolveVercelApiKey } from "../envSecrets";
@@ -86,11 +88,15 @@ type CompleteProviderParams = {
   model: string;
   systemPrompt?: string;
   user: string;
+  prefixCache?: { length: number; key: string };
+  jsonSchema?: CompletionJsonSchema;
   maxTokens?: number;
   abortSignal?: AbortSignal;
   apiKeys?: UserApiKeys;
   reasoningEffort?: "none" | "low" | "high" | "max";
   feature?: LlmFeature;
+  maxRetries?: number;
+  onUsage?: (event: LlmUsageEvent, recorded: boolean) => void;
 };
 
 type RouterProvider = Extract<
@@ -564,7 +570,7 @@ const MANAGED_ENDPOINT_BLOCKED_MESSAGE =
  */
 async function createManagedAdapter(model: string): Promise<AiSdkAdapterConfig> {
   const resolved = await resolveManagedModel(model);
-  if (!resolved.ok) throw new UserFacingError(resolved.detail);
+  if (!resolved.ok) throw new ProviderConfigurationError(resolved.detail);
   const guarded = await tenantSuppliesProvider(resolved.provider);
   const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible");
   const client = createOpenAICompatible({
@@ -610,7 +616,7 @@ async function createConfiguredAdapter(
   const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible");
   const apiKey = await apiKeyForConfiguredModel(configured, apiKeys);
   if (configuredModelRequiresApiKey(configured) && !apiKey) {
-    throw new Error(`${configured.label || configured.id} is not configured for this organisation. Ask an administrator to set its credential in /install.`);
+    throw new ProviderConfigurationError(`${configured.label || configured.id} is not configured for this organisation. Ask an administrator to set its credential in /install.`);
   }
   const client = createOpenAICompatible({
     name: configured.id,
@@ -687,7 +693,7 @@ function azureDeployment(model: string, settings?: UserApiKeys["azureOpenai"]): 
   const requested = model.startsWith("aoai:") ? model.slice(5).trim() : "";
   const deployment = requested && requested !== "default" ? requested :
     settings?.deployment?.trim() || process.env.AZURE_OPENAI_DEPLOYMENT?.trim();
-  if (!deployment) throw new Error("Azure OpenAI deployment missing. Pick a specific deployment or configure the organisation connection through /install.");
+  if (!deployment) throw new ProviderConfigurationError("Azure OpenAI deployment missing. Pick a specific deployment or configure the organisation connection through /install.");
   return deployment;
 }
 
@@ -696,7 +702,7 @@ async function createLegacyAzureAdapter(model: string, apiKeys?: UserApiKeys): P
   const endpoint = settings?.endpoint?.trim() || await resolveSecret("azure-openai-endpoint");
   const apiKey = settings?.apiKey?.trim() || await resolveSecret("azure-openai-api-key");
   const apiVersion = settings?.apiVersion?.trim() || await resolveSecret("azure-openai-api-version") || DEFAULT_AZURE_API_VERSION;
-  if (!endpoint || !apiKey) throw new Error("Azure OpenAI is not configured for this organisation. Ask an administrator to set its endpoint and API key in /install.");
+  if (!endpoint || !apiKey) throw new ProviderConfigurationError("Azure OpenAI is not configured for this organisation. Ask an administrator to set its endpoint and API key in /install.");
   const deployment = azureDeployment(model, settings ?? { endpoint, deployment: await resolveSecret("azure-openai-deployment") });
   const { createAzure } = await import("@ai-sdk/azure");
   const azure = createAzure({
@@ -1057,5 +1063,6 @@ export async function completeWithProvider(
       ),
     params.abortSignal,
     { prompt: { system: params.systemPrompt, user: params.user }, maxOutputTokens: reservedOutput },
+    params.onUsage,
   );
 }

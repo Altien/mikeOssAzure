@@ -15,4 +15,18 @@ describe("download credential redaction", () => {
     expect(span.name).toBe("GET /api/download/[redacted]");
     expect(span.attributes["http.status_code"]).toBe(200);
   });
+
+  it("redacts outbound Blob SAS signatures in absolute URLs, query attributes and nested events", () => {
+    const source = "https://fixture.blob.core.windows.net/documents/sha256/hash?sr=b&sig=private%2Fsignature&sp=r";
+    const span = {
+      name: `HEAD ${source}`,
+      attributes: { "url.full": source, "url.query": "sig=private%2Fsignature&sp=r", "http.status_code": 200 },
+      events: [{ attributes: { "http.request.header.x-ms-copy-source": [source], other: "ordinary value" } }],
+    };
+    redactDownloadSpan(span);
+    expect(JSON.stringify(span)).not.toContain("private%2Fsignature");
+    expect(span.attributes["url.query"]).toBe("sig=[redacted]&sp=r");
+    expect(span.attributes["http.status_code"]).toBe(200);
+    expect(span.events[0].attributes.other).toBe("ordinary value");
+  });
 });

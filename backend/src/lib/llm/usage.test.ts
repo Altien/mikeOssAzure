@@ -74,6 +74,21 @@ const streamParams = {
 };
 
 describe("meterLlmCall", () => {
+  it("reports settlement acknowledgement while preserving a failed model call", async () => {
+    const original = new Error("model call failed");
+    const onUsage = vi.fn();
+    setLlmUsageSink(async () => { throw new Error("ledger unavailable"); });
+
+    await expect(meterLlmCall(CALL, async (meter) => {
+      meter.addStep({ inputTokens: 5, outputTokens: 3 });
+      throw original;
+    }, undefined, undefined, onUsage)).rejects.toBe(original);
+    expect(onUsage).toHaveBeenCalledTimes(1);
+    expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({
+      inputTokens: 5, outputTokens: 3, outcome: "failed",
+    }), false);
+  });
+
   it("records one completed row with summed steps, tenant, user and request id", async () => {
     const result = await runWithRequestId("req-1", () =>
       runWithTenant({ tenantId: "tenant-a", userId: "user-1" }, () =>

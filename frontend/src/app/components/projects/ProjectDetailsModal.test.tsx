@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MikeApiError, listOrgs } from "@/app/lib/mikeApi";
@@ -8,22 +8,6 @@ import { ProjectDetailsModal } from "./ProjectDetailsModal";
 vi.mock("@/app/lib/mikeApi", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/lib/mikeApi")>()),
     listOrgs: vi.fn(),
-}));
-
-vi.mock("./ProjectPracticeField", () => ({
-    ProjectPracticeField: ({
-        id,
-        value,
-        disabled,
-    }: {
-        id: string;
-        value: string;
-        disabled?: boolean;
-    }) => (
-        <button id={id} type="button" disabled={disabled}>
-            {value || "None"}
-        </button>
-    ),
 }));
 
 const project = {
@@ -112,6 +96,32 @@ describe("ProjectDetailsModal", () => {
         ).toBeInTheDocument();
     });
 
+    it("displays legacy practice and saves grouping labels without modifying it", async () => {
+        const user = userEvent.setup();
+        const onSave = vi.fn().mockResolvedValue(undefined);
+        render(
+            <ProjectDetailsModal
+                open
+                project={{ ...project, labels: [{ dimension: "work_type", value: "Drafting" }] }}
+                canEdit
+                onClose={vi.fn()}
+                onSave={onSave}
+            />,
+        );
+
+        const labels = within(screen.getByRole("group", { name: "Grouping labels" }));
+        expect(labels.getByText("Legacy practice")).toBeInTheDocument();
+        expect(labels.getByText(project.practice)).toBeInTheDocument();
+        expect(labels.queryByRole("button", { name: /Litigation/ })).toBeNull();
+        await user.click(screen.getByRole("button", { name: "Drafting, remove work type label" }));
+        await user.click(screen.getByRole("button", { name: "Update" }));
+        expect(onSave).toHaveBeenCalledWith({
+            name: project.name,
+            cmNumber: project.cm_number,
+            labels: [],
+        });
+    });
+
     // Whether a project is public or private is one of its details. Public
     // opens it to the whole organisation; private keeps it to the people it
     // is shared with.
@@ -156,7 +166,6 @@ describe("ProjectDetailsModal", () => {
             expect(onSave).toHaveBeenCalledWith({
                 name: "Matter",
                 cmNumber: "CM-123",
-                practice: "Litigation",
                 visibility: "organization",
             });
         });

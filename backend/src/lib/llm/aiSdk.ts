@@ -532,6 +532,10 @@ type StreamTextProviderOptions = NonNullable<
   Parameters<typeof AiSdk.streamText>[0]["providerOptions"]
 >;
 
+function promptCacheKeyOptions(key: string): StreamTextProviderOptions {
+  return { openai: { promptCacheKey: key }, azure: { promptCacheKey: key } };
+}
+
 /**
  * An earlier assistant turn's reasoning becomes a reasoning part ahead of its
  * text, which the OpenAI-compatible adapter sends as `reasoning_content`.
@@ -603,10 +607,7 @@ export function withPrefixCacheHints(
         ? { role: "assistant", content: message.content, providerOptions: breakpoint }
         : { role: "user", content: message.content, providerOptions: breakpoint };
     }),
-    providerOptions: {
-      openai: { promptCacheKey: params.conversationId },
-      azure: { promptCacheKey: params.conversationId },
-    },
+    providerOptions: promptCacheKeyOptions(params.conversationId),
   };
 }
 
@@ -1096,18 +1097,27 @@ export async function streamAiSdk(
   }
 }
 
+export type CompletionJsonSchema = Parameters<typeof AiSdk.jsonSchema>[0];
+
+const STRUCTURED_COMPLETION_PROVIDERS: ReadonlySet<Provider> = new Set([
+  "claude", "gemini", "openai", "azure", "mistral", "vertex", "xai",
+]);
+
 export async function completeAiSdkText(
   params: {
     systemPrompt?: string;
     user: string;
+    prefixCache?: { length: number; key: string };
+    jsonSchema?: CompletionJsonSchema;
     maxTokens?: number;
     reasoningEffort?: "none" | "low" | "high" | "max";
     abortSignal?: AbortSignal;
+    maxRetries?: number;
   },
   config: AiSdkAdapterConfig,
   meter?: LlmUsageMeter,
 ): Promise<string> {
-  const { generateText, wrapLanguageModel } = await import("ai");
+  const { generateText, wrapLanguageModel, Output } = await import("ai");
   // Upstream 2f30082a: lightweight completions disable reasoning by default
   // ("none", moved to the nearest supported level). Dev keeps an explicit
   // caller effort (Altien skills ask for "low").
@@ -1120,24 +1130,41 @@ export async function completeAiSdkText(
     config.provider === "kimi" && params.reasoningEffort
       ? { kimi: { reasoningEffort: params.reasoningEffort === "none" ? "low" : params.reasoningEffort } }
       : undefined;
-  const completionProviderOptions =
-    kimiEffortOptions || config.requestProviderOptions
-      ? mergeProviderOptions(kimiEffortOptions, config.requestProviderOptions)
-      : undefined;
+  const cache = params.prefixCache;
+  const cached = cache && withPrefixCacheHints({
+    model: config.modelId, systemPrompt: params.systemPrompt ?? "",
+    messages: [{ role: "user", content: params.user }], sourcePrefixLength: cache.length,
+  }, {
+    bedrockCachePoint: config.bedrockCachePoint,
+    sourceCachePoint: config.anthropicCachePoint || config.bedrockCachePoint,
+  });
+  const completionProviderOptions = cache || kimiEffortOptions || config.requestProviderOptions
+    ? mergeProviderOptions(cache && promptCacheKeyOptions(cache.key), kimiEffortOptions, config.requestProviderOptions)
+    : undefined;
+  const jsonSchema = params.jsonSchema;
+  const structured = STRUCTURED_COMPLETION_PROVIDERS.has(config.provider)
+    || config.bedrockCachePoint || (config.provider === "azure-foundry" && config.anthropicCachePoint);
+  // Keep the response as text so metering can record the call even if the
+  // provider returns invalid JSON and the caller has to reject the verdict.
+  const output = jsonSchema && structured ? {
+    ...Output.text(),
+    responseFormat: Promise.resolve({ type: "json" as const, schema: jsonSchema }),
+  } : undefined;
   await meter?.beforeStep({ system: params.systemPrompt, user: params.user });
   let result: Awaited<ReturnType<typeof generateText>>;
   try {
     result = await generateText({
       model: wrapLanguageModel({ model: config.model, middleware: quotaRefusalRetries() }),
       system: params.systemPrompt,
-      prompt: params.user,
+      ...(cached ? { messages: cached.messages } : { prompt: params.user }),
+      ...(output ? { output } : {}),
       abortSignal: params.abortSignal,
       maxOutputTokens: withinCreditReservation(
         config.supportsReasoning !== false && completionReasoning && completionReasoning !== "none"
           ? requested + COMPLETION_REASONING_HEADROOM_TOKENS : requested,
         meter,
       ),
-      ...(meter?.reservation ? { maxRetries: 0 } : {}),
+      ...(meter?.reservation || params.maxRetries !== undefined ? { maxRetries: meter?.reservation ? 0 : params.maxRetries } : {}),
       reasoning: config.provider === "kimi" || config.supportsReasoning === false
         ? undefined
         : completionReasoning === "max" ? "xhigh" : completionReasoning,

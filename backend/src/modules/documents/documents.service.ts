@@ -54,7 +54,7 @@ export { handleDocumentPrecomputeText } from "./documents.textJobs";
 export { handleConversionConvert, markConversionFailed } from "./documents.conversionJobs";
 export { sweepStaleProcessingDocuments } from "./documents.maintenance";
 
-export { createDocumentVersion } from "./documents.lifecycle";
+export { createDocumentVersion, reserveCatalogueDocument, publishCatalogueDocument } from "./documents.lifecycle";
 export { handleDocumentCleanup } from "./documents.cleanupJobs";
 export { copyDocumentVersionFiles } from "./documents.copyFiles";
 export { captureInlineDocumentCleanup, completeInlineDocumentCleanup } from "./documents.cleanupJobs";

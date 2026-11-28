@@ -419,6 +419,7 @@ async function normalCheckProjectAccess(
     userId: string,
     userEmail: string | null | undefined,
     db: Db,
+    allowPrivateContentOpening = true,
 ): Promise<ProjectAccess> {
     const { data: project } = await db
         .from("projects")
@@ -473,7 +474,7 @@ async function normalCheckProjectAccess(
                     : false,
         });
         if (
-            !projectRole && isOrgAdmin(orgRole) &&
+            allowPrivateContentOpening && !projectRole && isOrgAdmin(orgRole) &&
             await hasOrgPrivateContentAccess(db, proj.org_id, userId, "project", proj.id)
         ) projectRole = "viewer";
         if (!projectRole) return { ok: false };
@@ -490,6 +491,16 @@ async function normalCheckProjectAccess(
     const projectRole = isCreator ? "owner" : grantRole;
     if (!projectRole) return { ok: false };
     return { ok: true, isCreator, orgRole: null, projectRole, project: proj };
+}
+
+/** Project standing without the read-only private content openings. */
+export function checkProjectMemberAccess(
+    projectId: string,
+    userId: string,
+    userEmail: string | null | undefined,
+    db: Db,
+): Promise<ProjectAccess> {
+    return normalCheckProjectAccess(projectId, userId, userEmail, db, false);
 }
 
 /** A personal project is private only while it has no direct grants. */
@@ -1213,7 +1224,7 @@ export async function listAccessibleProjectIds(
 }
 
 /** Audited tenant-admin fallback always derives Viewer, never an ownership/write grant. */
-export async function checkProjectAccess(...args: Parameters<typeof normalCheckProjectAccess>): Promise<ProjectAccess> {
+export async function checkProjectAccess(...args: Parameters<typeof checkProjectMemberAccess>): Promise<ProjectAccess> {
     const access = await normalCheckProjectAccess(...args);
     if (access.ok || !await auditedAdminRead(args[3], "project", args[0], args[1])) return access;
     const { data: project, error } = await args[3].from("projects").select("id,user_id,org_id").eq("id", args[0]).maybeSingle();

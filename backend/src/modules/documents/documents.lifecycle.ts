@@ -30,6 +30,34 @@ export type DocumentVersionRecord = NewDocumentVersion & {
   edit_rows?: Array<{ id: string; change_id: string; deleted_text: string; inserted_text: string; context_before: string | null; context_after: string | null }>;
 };
 
+type CatalogueClaim = { p_job_id: string; p_attempt: number; p_token: string | null; p_document_index: number };
+
+/** Persist responsibility for reclaiming bytes before the asynchronous copy. */
+export async function reserveCatalogueDocument(db: Db, claim: CatalogueClaim, storagePath: string): Promise<string | null> {
+  const { data, error } = await db.rpc("reserve_demo_catalogue_document", { ...claim, p_storage_path: storagePath });
+  if (error) throw error;
+  return typeof data === "string" ? data : null;
+}
+
+/** The worker's claim, the private destination, the version and progress are checked in one transaction. */
+export async function publishCatalogueDocument(db: Db, args: {
+  claim: CatalogueClaim;
+  cleanupId: string;
+  folderId?: string;
+  version: NewDocumentVersion;
+  text?: string;
+  conversion?: Record<string, unknown>;
+}): Promise<boolean> {
+  const { document_id, ...metadata } = args.version;
+  const { data, error } = await db.rpc("publish_demo_catalogue_document", {
+    ...args.claim, p_cleanup_id: args.cleanupId, p_document_id: document_id,
+    p_folder_id: args.folderId ?? null, p_version: metadata, p_text: args.text ?? null,
+    p_conversion: args.conversion ?? null,
+  });
+  if (error) throw error;
+  return data === true;
+}
+
 /**
  * Trusted persistence operation. The caller must authorize the destination
  * (and independently authorize any copy source). Upload workers use their

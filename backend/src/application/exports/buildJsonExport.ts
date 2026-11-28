@@ -626,8 +626,9 @@ export async function buildUserAccountExport(
     const documentIds = idsFrom(documents);
     const reviewIds = idsFrom(tabularReviews);
 
-    const [folders, versions, edits, tabularCells] = await Promise.all([
+    const [folders, prompts, versions, edits, tabularCells] = await Promise.all([
         selectByIds(db, "project_subfolders", "project_id", projectIds),
+        selectByIds(db, "project_prompts", "project_id", projectIds),
         selectByIds(db, "document_versions", "document_id", documentIds),
         selectByIds(db, "document_edits", "document_id", documentIds),
         selectByIds(db, "tabular_cells", "review_id", reviewIds),
@@ -655,6 +656,7 @@ export async function buildUserAccountExport(
               }),
         projects,
         project_subfolders: folders,
+        project_prompts: prompts,
         library_folders: libraryFolders,
         documents,
         document_versions: versions,

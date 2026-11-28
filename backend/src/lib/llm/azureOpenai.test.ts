@@ -48,6 +48,36 @@ describe("Azure OpenAI AI SDK transport", () => {
 });
 
 describe("OpenAI AI SDK transport", () => {
+    it("requests a JSON schema and returns raw text for caller validation", async () => {
+        const fetchMock = vi.fn().mockResolvedValue(completionResponse("Invalid JSON"));
+        vi.stubGlobal("fetch", fetchMock);
+        const jsonSchema = { type: "object" as const, properties: { result: { type: "string" as const } }, required: ["result"] };
+        await expect(completeWithProvider({
+            model: "gpt-5.4", user: "Return JSON", jsonSchema, apiKeys: { openai: "org-key" },
+        })).resolves.toBe("Invalid JSON");
+        expect(JSON.parse(String(fetchMock.mock.calls[0][1].body)).response_format).toMatchObject({
+            type: "json_schema", json_schema: { schema: jsonSchema },
+        });
+    });
+
+    it("routes completions with a stable evidence prefix to the same prompt cache", async () => {
+        const fetchMock = vi.fn().mockResolvedValue(completionResponse());
+        vi.stubGlobal("fetch", fetchMock);
+        const evidence = "<evidence>Evidence</evidence>";
+        await completeWithProvider({
+            model: "gpt-5.4", systemPrompt: "Judge the evidence", user: evidence + "<criterion>Terms</criterion>",
+            prefixCache: { length: evidence.length, key: "judgement-job" }, apiKeys: { openai: "org-key" },
+        });
+        const body = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+        expect(body).toMatchObject({
+            prompt_cache_key: "judgement-job",
+            messages: [
+                { content: "Judge the evidence" },
+                { role: "user", content: evidence + "<criterion>Terms</criterion>" },
+            ],
+        });
+    });
+
     it("uses the configured organisation base URL and Chat Completions by default", async () => {
         vi.stubEnv("OPENAI_BASE_URL", "https://proxy.example/v1");
         const fetchMock = vi.fn().mockResolvedValue(completionResponse());

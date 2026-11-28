@@ -13,8 +13,8 @@
  * local single-machine use).
  */
 
-import { randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
 import fs, { stat } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Transform, addAbortSignal } from "node:stream";
@@ -272,6 +272,38 @@ export function createFilesystemStorageAdapter(): StorageAdapter {
       const temp = `${target}.${randomUUID()}.part`;
       try {
         await fs.copyFile(fsPathFor(sourceKey), temp);
+        await fs.rename(temp, target);
+      } finally {
+        await fs.rm(temp, { force: true }).catch(() => {});
+      }
+    },
+
+    async copyFileFromTrustedUrl(_sourceUrl, targetKey, { expectedSize, sha256, signal, open }) {
+      if (!open) throw new StorageCopyInvariantError("copy verification");
+      const target = fsPathFor(targetKey);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      const temp = `${target}.${randomUUID()}.part`;
+      const hash = createHash("sha256");
+      let written = 0;
+      const verify = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          if (chunk.length > expectedSize - written) {
+            callback(new StorageCopyInvariantError("copy verification"));
+            return;
+          }
+          written += chunk.length;
+          hash.update(chunk);
+          callback(null, chunk);
+        },
+      });
+      try {
+        signal.throwIfAborted();
+        const body = await open(signal);
+        await pipeline(body, verify, createWriteStream(temp, { flags: "wx" }), { signal });
+        if (written !== expectedSize || hash.digest("hex") !== sha256) {
+          throw new StorageCopyInvariantError("copy verification");
+        }
+        signal.throwIfAborted();
         await fs.rename(temp, target);
       } finally {
         await fs.rm(temp, { force: true }).catch(() => {});

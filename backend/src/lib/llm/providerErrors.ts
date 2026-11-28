@@ -115,6 +115,7 @@ export function isDeterministicProviderQuota(error: unknown): boolean {
 // Error codes with which a provider says "not this model for this key".
 const MODEL_ACCESS_CODES = new Set([
   "model_not_found", // OpenAI and OpenAI-compatible APIs
+  "unknown_model",
   "model_not_available",
   "invalid_model", // Mistral
   "DeploymentNotFound", // Azure OpenAI: the deployment name is the model
@@ -127,7 +128,7 @@ const MODEL_ACCESS_CODES = new Set([
  * else stays an unexplained failure and is reported as one.
  */
 function isModelAccessRefusal(error: ApiCallErrorLike): boolean {
-  if (error.statusCode !== 403 && error.statusCode !== 404) return false;
+  if (error.statusCode !== 400 && error.statusCode !== 403 && error.statusCode !== 404) return false;
   const body = responseBodyOf(error);
   try {
     const parsed = JSON.parse(body) as {
@@ -148,10 +149,11 @@ function isModelAccessRefusal(error: ApiCallErrorLike): boolean {
       return true;
     }
   } catch { /* Some compatible providers return plain text. */ }
+  if (error.statusCode === 400) return false;
   // "model" must be a word of the sentence, not a segment of a URL path: a
   // wrong base URL answers "Route /v1/models/chat not found", which is a
   // deployment fault. Gemini's "models/<id> is not found" still matches.
-  return /(?:\b(?:do(?:es)? not|don't|doesn't) have access to (?:(?:the|this|requested) )?model\b|(?<![/\w.-])models?\b[^\n]{0,160}\b(?:not found|not available|does not exist|do(?:es)? not have access)\b|\bno endpoints found for\b)/i.test(body);
+  return /(?:\bunknown model\b|\b(?:do(?:es)? not|don't|doesn't) have access to (?:(?:the|this|requested) )?model\b|(?<![/\w.-])models?\b[^\n]{0,160}\b(?:not found|not available|does not exist|do(?:es)? not have access)\b|\bno endpoints found for\b)/i.test(body);
 }
 
 // Set by @ai-sdk/gateway on every error it throws.

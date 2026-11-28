@@ -53,6 +53,7 @@ import {
     scheduleMemoryConsolidation,
 } from "../../lib/memory/schedule";
 import { sendInternalError } from "../../lib/httpError";
+import { isUuid } from "../../lib/uuid";
 import {
     insertAssistantMessage,
     prepareProjectChatStream,
@@ -61,6 +62,12 @@ import {
 import { log } from "../../lib/log";
 
 export const projectChatRouter = Router({ mergeParams: true });
+
+function isPromptStamp(value: unknown): value is string {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
+    const date = new Date(value);
+    return Number.isFinite(date.valueOf()) && date.toISOString() === value;
+}
 
 // POST /projects/:projectId/chat — streaming
 projectChatRouter.post("/", requireAuth, asyncRoute(async (req, res) => {
@@ -116,6 +123,13 @@ projectChatRouter.post("/", requireAuth, asyncRoute(async (req, res) => {
     const displayed_doc = parsedDisplayedDoc.value;
     const attached_documents = parsedAttachedDocuments.value;
     const askInputsResponse = parsedAskInputsResponse.value;
+    const { promptId, promptUpdatedAt } = body;
+    if (promptId !== undefined && (typeof promptId !== "string" || !isUuid(promptId))) {
+        return void res.status(400).json({ detail: "Invalid project prompt ID" });
+    }
+    if (promptUpdatedAt !== undefined && (!promptId || !isPromptStamp(promptUpdatedAt))) {
+        return void res.status(400).json({ detail: "Invalid project prompt revision" });
+    }
     const assistantMessageId = askInputsResponse ? null : randomUUID();
     const turnMessageId =
         assistantMessageId ?? askInputsResponse?.assistant_message_id ?? "";
@@ -133,6 +147,7 @@ projectChatRouter.post("/", requireAuth, asyncRoute(async (req, res) => {
         displayed_doc,
         attached_documents,
         askInputsResponse,
+        promptSelection: promptId ? { promptId, promptUpdatedAt } : undefined,
         requestedModel: model,
         requestedReasoning: parsedReasoning.value,
         requestedTimeZone: req.body?.time_zone,
@@ -325,6 +340,7 @@ projectChatRouter.post("/", requireAuth, asyncRoute(async (req, res) => {
                     citations,
                     authorUserId: userId,
                     inputMessageId,
+                    answerModel: selectedModel,
                 });
                 if (!saved.ok) {
                     logAssistantMessageFailure({
@@ -492,6 +508,7 @@ projectChatRouter.post("/", requireAuth, asyncRoute(async (req, res) => {
                             citations: partial.citations,
                             authorUserId: userId,
                             inputMessageId,
+                            answerModel: selectedModel,
                         });
                         if (!saved.ok) saveError = saved.error;
                     }
@@ -532,6 +549,7 @@ projectChatRouter.post("/", requireAuth, asyncRoute(async (req, res) => {
                           citations,
                           authorUserId: userId,
                           inputMessageId,
+                          answerModel: selectedModel,
                       });
                 const saveError = saved && !saved.ok ? saved.error : null;
                 if (askInputsResponse) {

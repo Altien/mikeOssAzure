@@ -224,6 +224,22 @@ describe("useAssistantChat: streamChat vs streamProjectChat routing", () => {
         const payload = mockStreamProjectChat.mock.calls[0]![0];
         expect(payload.attached_documents).toBeUndefined();
     });
+
+    it("sends the selected prompt version for the current project turn only", async () => {
+        mockStreamProjectChat.mockResolvedValue(sseResponse([]));
+        const previous = USER_MSG("Previous prompt", { promptId: "old", promptUpdatedAt: "2026-11-27T09:00:00.000Z" });
+        const { result } = renderHook(() => useAssistantChat({ projectId: "p", initialMessages: [previous] }));
+        const selected = { promptId: "picked", promptUpdatedAt: "2026-11-28T10:00:00.000Z" };
+
+        await act(async () => {
+            await result.current.handleChat(USER_MSG("Edited prompt", selected));
+        });
+
+        const payload = mockStreamProjectChat.mock.calls[0]![0];
+        expect(payload).toMatchObject(selected);
+        expect(payload.messages[0]).not.toHaveProperty("promptId");
+        expect(payload.messages[1]).toMatchObject({ role: "user", content: "Edited prompt" });
+    });
 });
 
 describe("useAssistantChat: SSE event handling", () => {

@@ -28,7 +28,6 @@ import {
 import type {
     Chat,
     ColumnConfig,
-    ContentVisibility,
     Folder as ProjectFolder,
     Project,
 } from "@/app/components/shared/types";
@@ -52,7 +51,7 @@ import {
     can,
     roleFromLoaded,
 } from "@/app/lib/permissions";
-import { ProjectDetailsModal } from "./ProjectDetailsModal";
+import { ProjectDetailsModal, type ProjectDetailsValues } from "./ProjectDetailsModal";
 import { ProjectMemoryModal } from "./ProjectMemoryModal";
 import {
     ProjectPageHeader,
@@ -460,12 +459,7 @@ export function ProjectWorkspaceProvider({
         }
     }
 
-    async function handleProjectDetailsSave(values: {
-        name: string;
-        cmNumber: string;
-        practice: string;
-        visibility?: ContentVisibility;
-    }) {
+    async function handleProjectDetailsSave(values: ProjectDetailsValues) {
         if (!canDo("access.manage")) {
             denyUnlessLoading({
                 action: "edit project details",
@@ -475,12 +469,11 @@ export function ProjectWorkspaceProvider({
         }
         const name = values.name.trim();
         const cmNumber = values.cmNumber.trim();
-        const practice = values.practice.trim();
         if (!name) return;
         const updated = await updateProject(projectId, {
             name,
             cm_number: cmNumber,
-            practice: practice || null,
+            ...(values.labels ? { labels: values.labels } : {}),
             ...(values.visibility ? { visibility: values.visibility } : {}),
         });
         setProject((prev) =>
@@ -490,6 +483,7 @@ export function ProjectWorkspaceProvider({
                       name: updated.name,
                       cm_number: updated.cm_number,
                       practice: updated.practice,
+                      labels: updated.labels ?? prev.labels,
                       visibility: updated.visibility ?? prev.visibility,
                   }
                 : updated,

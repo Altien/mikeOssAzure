@@ -1661,7 +1661,7 @@ describe("listProjectsPage", () => {
             sortKey: "files",
             sortDirection: "desc",
             scope: "mine",
-            practice: "Litigation",
+            labelFilters: { practice_area: "Litigation", jurisdiction: "New York", work_type: "Review" },
             ownerUserId: "user-2",
             signal: controller.signal,
         });
@@ -1671,7 +1671,7 @@ describe("listProjectsPage", () => {
             "http://localhost:3001/api/projects" +
                 "?limit=30&offset=60&search=acquisitions" +
                 "&sort_key=files&sort_direction=desc&scope=mine" +
-                "&practice=Litigation&owner_user_id=user-2",
+                "&practice=Litigation&jurisdiction=New+York&work_type=Review&owner_user_id=user-2",
         );
         expect(init.signal).toBe(controller.signal);
     });
@@ -1785,7 +1785,7 @@ describe("listProjectIds", () => {
         const ids = await listProjectIds({
             search: "nda",
             scope: "mine",
-            practice: "Litigation",
+            labelFilters: { practice_area: "Litigation", jurisdiction: "New York", work_type: "Review" },
             ownerUserId: "user-2",
             signal: controller.signal,
         });
@@ -1796,7 +1796,7 @@ describe("listProjectIds", () => {
         // here is broader than the list query, users delete unseen projects.
         expect(url).toBe(
             "http://localhost:3001/api/projects/ids?search=nda&scope=mine" +
-                "&practice=Litigation&owner_user_id=user-2",
+                "&practice=Litigation&jurisdiction=New+York&work_type=Review&owner_user_id=user-2",
         );
         expect(init.signal).toBe(controller.signal);
     });

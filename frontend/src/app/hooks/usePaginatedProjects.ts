@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { Project } from "@/app/components/shared/types";
 import { listProjectIds, listProjectsPage } from "@/app/lib/mikeApi";
+import type { ProjectLabelFilters } from "@/app/lib/projectLabelDimensions";
 import { appendUniqueRows, paginationError, splitOverfetchedPage } from "@/app/lib/paginatedRows";
 import { useWorkspaceParam } from "@/app/contexts/WorkspaceContext";
 
@@ -44,7 +45,7 @@ export function usePaginatedProjects(options: {
     search?: string;
     selectionKey?: string;
     scope?: ProjectScope;
-    practiceFilter?: string | null;
+    labelFilters?: ProjectLabelFilters;
     ownerUserIdFilter?: string | null;
     sort?: {
         key: ProjectSortKey;
@@ -75,7 +76,7 @@ export function usePaginatedProjects(options: {
         search,
         selectionKey,
         scope = "all",
-        practiceFilter = null,
+        labelFilters,
         ownerUserIdFilter = null,
         sort,
     } = options;
@@ -88,7 +89,7 @@ export function usePaginatedProjects(options: {
         search ?? null,
         workspace ?? null,
         scope,
-        practiceFilter,
+        labelFilters,
         ownerUserIdFilter,
         sortKey ?? null,
         sortDirection ?? null,
@@ -146,7 +147,7 @@ export function usePaginatedProjects(options: {
             search: search || undefined,
             workspace,
             scope,
-            practice: practiceFilter || undefined,
+            labelFilters,
             ownerUserId: ownerUserIdFilter || undefined,
             sortKey,
             sortDirection,
@@ -182,7 +183,7 @@ export function usePaginatedProjects(options: {
     }, [
         retryVersion,
         scope,
-        practiceFilter,
+        labelFilters,
         ownerUserIdFilter,
         search,
         workspace,
@@ -209,7 +210,7 @@ export function usePaginatedProjects(options: {
                 search: search || undefined,
                 workspace,
                 scope,
-                practice: practiceFilter || undefined,
+                labelFilters,
                 ownerUserId: ownerUserIdFilter || undefined,
                 sortKey,
                 sortDirection,
@@ -243,7 +244,7 @@ export function usePaginatedProjects(options: {
         loading,
         projects.length,
         scope,
-        practiceFilter,
+        labelFilters,
         ownerUserIdFilter,
         search,
         workspace,
@@ -275,7 +276,7 @@ export function usePaginatedProjects(options: {
                 search: search || undefined,
                 workspace,
                 scope,
-                practice: practiceFilter || undefined,
+                labelFilters,
                 ownerUserId: ownerUserIdFilter || undefined,
             });
             if (requestVersion !== requestVersionRef.current) return;
@@ -308,7 +309,7 @@ export function usePaginatedProjects(options: {
         queryKey,
         projects,
         scope,
-        practiceFilter,
+        labelFilters,
         ownerUserIdFilter,
         search,
         workspace,

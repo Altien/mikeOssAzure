@@ -35,6 +35,7 @@ import {
   SettingsLabel,
 } from "@/app/components/settings/SettingsText";
 import { SettingsHeading } from "@/app/components/settings/SettingsHeading";
+import { JudgeModelSettings } from "@/app/components/settings/JudgeModelSettings";
 import { SettingsRow } from "@/app/components/settings/SettingsRow";
 import { SETTINGS_CONTROL_CLASS } from "@/app/components/settings/SettingsTextInput";
 import { useAoaiDeployments, type AoaiDeployment } from "@/altien/models/aoaiDeployments";
@@ -77,18 +78,18 @@ export default function ModelPreferencesPage() {
   const scope = useWorkspaceSettingsScope();
   if (scope.kind === "loading" || scope.kind === "unavailable")
     return <WorkspaceScopePending unavailable={scope.kind === "unavailable"} />;
-  if (scope.kind === "managed")
-    return (
-      <ManagedByOrganization
-        subject="Model preferences"
-        orgName={scope.orgName}
-      />
-    );
-  if (scope.kind === "organization")
-    return (
-      <OrganizationModelPreferences key={scope.orgId} orgId={scope.orgId} />
-    );
-  return <PersonalModelPreferences />;
+  return (
+    <div className="space-y-8">
+      {scope.kind === "managed" ? (
+        <ManagedByOrganization subject="Model preferences" orgName={scope.orgName} />
+      ) : scope.kind === "organization" ? (
+        <OrganizationModelPreferences key={scope.orgId} orgId={scope.orgId} />
+      ) : (
+        <PersonalModelPreferences />
+      )}
+      <JudgeModelSettings />
+    </div>
+  );
 }
 
 function PersonalModelPreferences() {

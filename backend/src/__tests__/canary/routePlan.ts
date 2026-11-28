@@ -88,10 +88,12 @@ const STATIC_PARAMS: Record<string, string> = {
   toolName: "search",
   partIndex: "0",
   blockIndex: "0",
+  taskId: "harvey-labs/contracts/canary",
+  version: "1",
 };
 
 /** Params with no seeded row behind them: a fresh id that exists nowhere. */
-const UNSEEDED_PARAMS = new Set(["turnId", "exportId", "artifactId", "addonId", "assetId:/api/workflow-addons"]);
+const UNSEEDED_PARAMS = new Set(["turnId", "exportId", "artifactId", "addonId", "assetId:/api/workflow-addons", "jobId:/api/demo-catalogue"]);
 
 /**
  * The tenant-B fixture a path param refers to. Returns undefined for an
@@ -101,6 +103,8 @@ export function paramFixture(path: string, param: string): FixtureKey | undefine
   const under = (prefix: string) => path.startsWith(prefix);
   switch (param) {
     case "projectId": return "project";
+    case "promptId": return "projectPrompt";
+    case "judgementId": return "judgement";
     case "documentId": return "document";
     case "versionId": return under("/api/altien/") ? "skillVersion" : "documentVersion";
     case "editId": return "documentEdit";
@@ -184,6 +188,35 @@ export function planCall(route: RegisteredRoute, b: TenantFixture, freshId: () =
     url = url.replace(`:${param}`, encodeURIComponent(value));
   }
   const body = route.method === "GET" ? undefined : tenantBPayload(b);
+  if (body && route.path.startsWith("/api/projects/:projectId/prompts")) {
+    body.body = "Review this draft.";
+    body.promptIds = [b.ids.projectPrompt];
+    if (route.path.endsWith("/rubric")) {
+      body.baseVersion = 1;
+      body.criteria = [{ title: "Check renewal", passCondition: "Pass if the answer identifies the renewal date." }];
+    }
+    if (route.path.endsWith("/import-task")) {
+      body.instructions = "Review the renewal clause.";
+      body.criteria = [{ id: "C-001", title: "Check renewal", match_criteria: "Pass if the answer identifies the renewal date." }];
+    }
+  }
+  if (route.path.startsWith("/api/projects/:projectId/judgements")) {
+    if (body) {
+      body.chatId = b.ids.projectChat;
+      body.messageId = b.ids.projectReply;
+      body.rubricVersion = 1;
+      body.documentSetToken = "0".repeat(64);
+    } else if (route.path.endsWith("/preview") || route.path.endsWith("/eligibility")) {
+      url += "?" + new URLSearchParams({ chatId: b.ids.projectChat, messageId: b.ids.projectReply }).toString();
+    } else if (route.path.endsWith("/judgements")) {
+      url += "?" + new URLSearchParams({ promptId: b.ids.projectPrompt }).toString();
+    }
+  }
+  if (route.path.startsWith("/api/demo-catalogue/")) {
+    url += "?" + new URLSearchParams({ workspace: b.ids.org }).toString();
+    targetsTenantB = true;
+    if (body && route.path.endsWith("/settings")) body.enabled = true;
+  }
   return { route, url, targetsTenantB, body };
 }
 

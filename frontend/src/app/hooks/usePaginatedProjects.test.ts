@@ -36,6 +36,33 @@ describe("usePaginatedProjects select-all", () => {
         vi.clearAllMocks();
     });
 
+    it("passes the same grouping filters to pagination and select all matching", async () => {
+        listProjectsPageMock.mockResolvedValue(
+            Array.from({ length: 31 }, (_, index) => project(`row-${index}`)),
+        );
+        listProjectIdsMock.mockResolvedValue([{ id: "matching", user_id: "user-1" }]);
+        const expected = {
+            labelFilters: {
+                practice_area: "Corporate",
+                jurisdiction: "England and Wales",
+                work_type: "Drafting",
+            },
+        };
+        const { result } = renderHook(() => usePaginatedProjects(expected));
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        expect(listProjectsPageMock).toHaveBeenLastCalledWith(expect.objectContaining(expected));
+
+        await act(() => result.current.loadMore());
+        expect(listProjectsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({
+            ...expected,
+            offset: 30,
+        }));
+
+        await act(() => result.current.selectAllMatching());
+        expect(listProjectIdsMock).toHaveBeenCalledWith(expect.objectContaining(expected));
+        expect(result.current.selectedProjectIds).toEqual(["matching"]);
+    });
+
     it("clears selectingAll when the search changes while the ids request is in flight", async () => {
         // 30 rows + 1 over-fetch row, so hasMore is true and select-all has
         // to go to the network.

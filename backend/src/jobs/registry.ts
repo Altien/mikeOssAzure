@@ -9,6 +9,8 @@ import { handleMemoryConsolidation, markMemoryConsolidationFailed } from "../mod
 import { handlePlaybookImport, handlePlaybookReview, markPlaybookImportJobFailed, markPlaybookReviewJobFailed } from "../modules/playbooks/playbooks.service";
 import { handleStorageCleanup } from "../lib/dbq/storageCleanup";
 import { handleTenantPurge } from "../modules/tenant-lifecycle/tenant-lifecycle.service";
+import { JUDGE_REPLY_JOB, handleJudgeReply, markJudgeReplyFailed } from "../modules/judge/judge.service";
+import { DEMO_CATALOGUE_START_JOB, handleDemoCatalogueStart, cleanupFailedDemoCatalogueStart } from "../modules/demo-catalogue/demoCatalogue.service";
 import { type DbJobHandlers } from "../lib/dbq/types";
 import { type DbJobFailureHook } from "../lib/dbq/runner";
 
@@ -27,6 +29,8 @@ export const DB_JOB_HANDLERS: DbJobHandlers = {
   "memory.consolidate": handleMemoryConsolidation,
   "playbook.review": handlePlaybookReview,
   "playbook.import": handlePlaybookImport,
+  [JUDGE_REPLY_JOB]: handleJudgeReply,
+  [DEMO_CATALOGUE_START_JOB]: handleDemoCatalogueStart,
 };
 export const DB_JOB_FAILURE_HOOKS: Record<string, DbJobFailureHook> = {
   "conversion.convert": markConversionFailed,
@@ -35,6 +39,8 @@ export const DB_JOB_FAILURE_HOOKS: Record<string, DbJobFailureHook> = {
   "memory.consolidate": markMemoryConsolidationFailed,
   "playbook.review": markPlaybookReviewJobFailed,
   "playbook.import": markPlaybookImportJobFailed,
+  [JUDGE_REPLY_JOB]: markJudgeReplyFailed,
+  [DEMO_CATALOGUE_START_JOB]: cleanupFailedDemoCatalogueStart,
 };
 export {
   handleChatTurnAudit,

@@ -34,7 +34,17 @@ import {
 import type { Project } from "@/app/components/shared/types";
 import { can, roleFrom } from "@/app/lib/permissions";
 import { NewProjectModal } from "./NewProjectModal";
-import { ProjectDetailsModal } from "./ProjectDetailsModal";
+import { CatalogueExamples } from "../demoCatalogue/CatalogueExamples";
+import { useDemoCatalogueAvailability } from "../demoCatalogue/useDemoCatalogueAvailability";
+import { ProjectDetailsModal, type ProjectDetailsValues } from "./ProjectDetailsModal";
+import type { ProjectLabelFilters } from "@/app/lib/projectLabelDimensions";
+import {
+    PROJECT_LABEL_DIMENSIONS,
+    PROJECT_LABEL_DIMENSION_KEYS,
+    ProjectLabelFilter,
+    projectLabelValues,
+    type ProjectLabelDimension,
+} from "./ProjectGroupingLabels";
 import { TableToolbar } from "@/app/components/shared/TableToolbar";
 import {
     RowActionMenuItems,
@@ -110,7 +120,7 @@ function getProjectCreatorLabel(
 
 // Public: open to the whole organization. Private: everything else, whether
 // it is its creator's alone or shared with individuals.
-type ProjectFilter = "all" | "private" | "public" | "mine" | "shared";
+type ProjectFilter = "all" | "private" | "public" | "mine" | "shared" | "examples";
 type ProjectSortKey = "name" | "cm" | "files" | "chats" | "reviews" | "created";
 
 const ORGANIZATION_PROJECT_FILTERS: { id: ProjectFilter; label: string }[] = [
@@ -118,12 +128,16 @@ const ORGANIZATION_PROJECT_FILTERS: { id: ProjectFilter; label: string }[] = [
     { id: "private", label: "Private" },
     { id: "public", label: "Public" },
 ];
+const ORGANIZATION_FILTERS_WITH_EXAMPLES: { id: ProjectFilter; label: string }[] = [
+    ...ORGANIZATION_PROJECT_FILTERS,
+    { id: "examples", label: "Examples" },
+];
 const PERSONAL_PROJECT_FILTERS: { id: ProjectFilter; label: string }[] = [
     { id: "all", label: "All" },
     { id: "mine", label: "My Projects" },
     { id: "shared", label: "Shared with Me" },
 ];
-const PROJECT_FILTER_SCOPES: Record<ProjectFilter, ProjectScope> = {
+const PROJECT_FILTER_SCOPES: Record<Exclude<ProjectFilter, "examples">, ProjectScope> = {
     all: "all",
     public: "public",
     private: "nonpublic",
@@ -134,6 +148,24 @@ const ACCESS_FILTER_OPTIONS: TableFilterOption<"public" | "private">[] = [
     { value: "public", label: "Public" },
     { value: "private", label: "Private" },
 ];
+const NO_LABEL_FILTERS: ProjectLabelFilters = {};
+const EMPTY_FILTER_OPTIONS: ProjectFilterOptions = { practices: [], owners: [] };
+
+function ProjectLabelCell({ project, dimension }: {
+    project: Project;
+    dimension: ProjectLabelDimension;
+}) {
+    const text = projectLabelValues(project, dimension).join(", ");
+    return (
+        <TableCell className="w-36">
+            {text ? (
+                <span title={text}>{text}</span>
+            ) : (
+                <span className="text-gray-300">—</span>
+            )}
+        </TableCell>
+    );
+}
 
 export function ProjectsOverview() {
     const router = useRouter();
@@ -141,15 +173,25 @@ export function ProjectsOverview() {
     const [modalOpen, setModalOpen] = useState(false);
     const [detailsProject, setDetailsProject] = useState<Project | null>(null);
     const workspace = useWorkspaceParam();
+    const catalogue = useDemoCatalogueAvailability();
     const isPersonalWorkspace = workspace === PERSONAL_WORKSPACE;
     const projectFilters = isPersonalWorkspace
         ? PERSONAL_PROJECT_FILTERS
-        : ORGANIZATION_PROJECT_FILTERS;
+        : catalogue.enabled ? ORGANIZATION_FILTERS_WITH_EXAMPLES : ORGANIZATION_PROJECT_FILTERS;
     const [activeFilter, setActiveFilter] = useQueryParamTab(
         projectFilters.map((filter) => filter.id),
         "all",
+        false,
+        !catalogue.loading,
     );
-    const [practiceFilter, setPracticeFilter] = useState<string | null>(null);
+    const showingExamples = activeFilter === "examples" && !!catalogue.workspace;
+    const [labelFilterState, setLabelFilterState] = useState<{
+        workspace: string | undefined;
+        values: typeof NO_LABEL_FILTERS;
+    }>();
+    const labelFilters = labelFilterState && labelFilterState.workspace === workspace
+        ? labelFilterState.values
+        : NO_LABEL_FILTERS;
     const [ownerFilter, setOwnerFilter] = useState<string | null>(null);
     const [sort, setSort] = useState<{
         key: ProjectSortKey;
@@ -157,6 +199,8 @@ export function ProjectsOverview() {
     } | null>(null);
     const [actionsOpen, setActionsOpen] = useState(false);
     const [search, setSearch] = useState("");
+    const [exampleSearchState, setExampleSearchState] = useState<{ workspace: string | null; query: string }>();
+    const exampleSearch = exampleSearchState?.workspace === catalogue.workspace ? exampleSearchState.query : "";
     /**
      * A refusal, together with the people who could lift it. Naming somebody
      * is the whole point of the popup, and it can only do that if the surface
@@ -170,15 +214,19 @@ export function ProjectsOverview() {
     const [selectionCameFromSelectAll, setSelectionCameFromSelectAll] =
         useState(false);
     const [confirmDeleteAllOpen, setConfirmDeleteAllOpen] = useState(false);
-    const [filterOptions, setFilterOptions] = useState<ProjectFilterOptions>({
-        practices: [],
-        owners: [],
-    });
+    const [filterOptionState, setFilterOptionState] = useState<{
+        workspace: string | undefined;
+        values: ProjectFilterOptions;
+    }>();
+    const filterOptions = filterOptionState && filterOptionState.workspace === workspace
+        ? filterOptionState.values
+        : EMPTY_FILTER_OPTIONS;
     const [filterOptionsAttempt, setFilterOptionsAttempt] = useState(0);
     const rowSelectionAnchorIdRef = useRef<string | null>(null);
     const { user, isAuthenticated, authLoading } = useAuth();
     const previewEmptyStates = searchParams.get("emptyStates") === "1";
     const debouncedSearch = useDebouncedValue(search, 250);
+    const debouncedExampleSearch = useDebouncedValue(exampleSearch, 250);
 
     const {
         projects,
@@ -197,8 +245,8 @@ export function ProjectsOverview() {
     } = usePaginatedProjects({
         search: debouncedSearch,
         selectionKey: search,
-        scope: PROJECT_FILTER_SCOPES[activeFilter],
-        practiceFilter,
+        scope: activeFilter === "examples" ? "all" : PROJECT_FILTER_SCOPES[activeFilter],
+        labelFilters,
         ownerUserIdFilter: ownerFilter,
         sort,
     });
@@ -215,7 +263,9 @@ export function ProjectsOverview() {
         const controller = new AbortController();
         getProjectFilterOptions(controller.signal, workspace)
             .then((data) => {
-                if (!controller.signal.aborted) setFilterOptions(data);
+                if (!controller.signal.aborted) {
+                    setFilterOptionState({ workspace, values: data });
+                }
             })
             .catch((error) => {
                 if (controller.signal.aborted) return;
@@ -235,7 +285,7 @@ export function ProjectsOverview() {
     }, [authLoading, filterOptionsAttempt, isAuthenticated, workspace]);
 
 
-    const practices = filterOptions.practices;
+    const hasLabelFilter = Object.values(labelFilters).some(Boolean);
     const ownerPeople = useMemo<PersonOption[]>(
         () =>
             filterOptions.owners.map((owner) => ({
@@ -279,8 +329,11 @@ export function ProjectsOverview() {
         setActionsOpen(false);
     }
 
-    function handlePracticeFilterChange(value: string | null) {
-        setPracticeFilter(value);
+    function handleLabelFilterChange(
+        dimension: ProjectLabelDimension,
+        value: string | null,
+    ) {
+        setLabelFilterState({ workspace, values: { ...labelFilters, [dimension]: value } });
         clearSelection();
     }
 
@@ -337,18 +390,6 @@ export function ProjectsOverview() {
             onChange={(direction) => handleSortChange("cm", direction)}
         />
     );
-    const practiceFilterButton = (
-        <TableFilters
-            label="Filter by practice"
-            value={practiceFilter}
-            allLabel="All Practices"
-            options={practices.map((practice) => ({
-                value: practice,
-                label: practice,
-            }))}
-            onChange={handlePracticeFilterChange}
-        />
-    );
     const ownerFilterButton = (
         <PersonFilter
             label="Filter by creator"
@@ -392,11 +433,7 @@ export function ProjectsOverview() {
         />
     );
 
-    async function handleProjectDetailsSave(values: {
-        name: string;
-        cmNumber: string;
-        practice: string;
-    }) {
+    async function handleProjectDetailsSave(values: ProjectDetailsValues) {
         if (!detailsProject) return;
         // The list rows carry the caller's merged access_role, so an
         // organization admin editing a colleague's matter is no longer
@@ -410,12 +447,11 @@ export function ProjectsOverview() {
         }
         const name = values.name.trim();
         const cmNumber = values.cmNumber.trim();
-        const practice = values.practice.trim();
         if (!name) return;
         const updated = await updateProject(detailsProject.id, {
             name,
             cm_number: cmNumber,
-            practice: practice || null,
+            ...(values.labels ? { labels: values.labels } : {}),
         });
         setProjects((prev) =>
             prev.map((project) =>
@@ -427,6 +463,13 @@ export function ProjectsOverview() {
         setDetailsProject((current) =>
             current?.id === updated.id ? { ...current, ...updated } : current,
         );
+        if (values.labels || updated.practice !== detailsProject.practice) {
+            setFilterOptionsAttempt((attempt) => attempt + 1);
+            if (hasLabelFilter) {
+                clearSelection();
+                retry();
+            }
+        }
     }
 
     /**
@@ -613,19 +656,21 @@ export function ProjectsOverview() {
         <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
             {/* Page header */}
             <PageHeader
-                loading={loading}
+                loading={!showingExamples && loading}
                 actions={[
                     {
                         type: "search",
-                        value: search,
-                        onChange: setSearch,
-                        placeholder: "Search projects…",
+                        value: showingExamples ? exampleSearch : search,
+                        onChange: showingExamples
+                            ? (query) => setExampleSearchState({ workspace: catalogue.workspace, query })
+                            : setSearch,
+                        placeholder: showingExamples ? "Search examples…" : "Search projects…",
                     },
-                    {
-                        type: "new",
+                    ...(!showingExamples ? [{
+                        type: "new" as const,
                         onClick: () => setModalOpen(true),
                         title: "New project",
-                    },
+                    }] : []),
                 ]}
             >
                 <h1 className={`${PAGE_HEADER_TITLE_CLASS} text-gray-900`}>
@@ -640,11 +685,13 @@ export function ProjectsOverview() {
                     setActiveFilter(nextFilter);
                     clearSelection();
                 }}
-                actions={toolbarActions}
+                actions={showingExamples ? undefined : toolbarActions}
             />
 
             {/* Table */}
-            <TableScrollArea
+            {showingExamples && catalogue.workspace ? (
+                <CatalogueExamples key={catalogue.workspace} workspace={catalogue.workspace} search={debouncedExampleSearch} />
+            ) : <TableScrollArea
                 onScroll={(event) => {
                     if (loading || loadingMore || !hasMore) return;
                     const el = event.currentTarget;
@@ -682,12 +729,21 @@ export function ProjectsOverview() {
                                 {!loading && cmFilterButton}
                             </div>
                         </TableHeaderCell>
-                        <TableHeaderCell className="w-36">
-                            <div className="flex items-center gap-1">
-                                <span>Practice</span>
-                                {!loading && practiceFilterButton}
-                            </div>
-                        </TableHeaderCell>
+                        {PROJECT_LABEL_DIMENSION_KEYS.map((dimension) => (
+                            <TableHeaderCell className="w-36 gap-1" key={dimension}>
+                                <span>{PROJECT_LABEL_DIMENSIONS[dimension].name}</span>
+                                {!loading && (
+                                    <ProjectLabelFilter
+                                        dimension={dimension}
+                                        value={labelFilters[dimension] ?? null}
+                                        values={dimension === "practice_area"
+                                            ? filterOptions.practices
+                                            : filterOptions.label_options?.[dimension] ?? []}
+                                        onChange={(value) => handleLabelFilterChange(dimension, value)}
+                                    />
+                                )}
+                            </TableHeaderCell>
+                        ))}
                         <TableHeaderCell className="w-32">
                             <div className="flex items-center gap-1">
                                 <span>Creator</span>
@@ -740,9 +796,11 @@ export function ProjectsOverview() {
                                 <TableCell className="w-32">
                                     <SkeletonLine className="w-20" />
                                 </TableCell>
-                                <TableCell className="w-36">
-                                    <SkeletonLine className="w-20" />
-                                </TableCell>
+                                {PROJECT_LABEL_DIMENSION_KEYS.map((dimension) => (
+                                    <TableCell className="w-36" key={dimension}>
+                                        <SkeletonLine className="w-20" />
+                                    </TableCell>
+                                ))}
                                 <TableCell className="w-32">
                                     <CreatorLabelSkeleton className="w-16" />
                                 </TableCell>
@@ -782,7 +840,9 @@ export function ProjectsOverview() {
                     </TableEmptyState>
                 ) : visibleProjects.length === 0 ? (
                     <TableEmptyState>
-                        {activeFilter === "public" || activeFilter === "shared" ? (
+                        {hasLabelFilter ? (
+                            <p className="text-sm text-gray-400">No projects match these grouping labels.</p>
+                        ) : activeFilter === "public" || activeFilter === "shared" ? (
                             <p className="text-sm text-gray-400">
                                 {activeFilter === "public"
                                     ? "No public projects"
@@ -901,13 +961,9 @@ export function ProjectsOverview() {
                                             </span>
                                         )}
                                     </TableCell>
-                                    <TableCell className="w-36">
-                                        {project.practice ?? (
-                                            <span className="text-gray-300">
-                                                —
-                                            </span>
-                                        )}
-                                    </TableCell>
+                                    {PROJECT_LABEL_DIMENSION_KEYS.map((dimension) => (
+                                        <ProjectLabelCell project={project} dimension={dimension} key={dimension} />
+                                    ))}
                                     <TableCell className="w-32">
                                         <CreatorLabel
                                             label={getProjectCreatorLabel(
@@ -975,7 +1031,7 @@ export function ProjectsOverview() {
                     hasError={!!loadMoreError}
                     onLoadMore={() => void loadMore()}
                 />
-            </TableScrollArea>
+            </TableScrollArea>}
 
             <NewProjectModal
                 open={modalOpen}

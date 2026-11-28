@@ -144,6 +144,41 @@ export function createAzureBlobStorageAdapter(options: AzureStorageOptions): Sto
       }
     },
 
+    async copyFileFromTrustedUrl(sourceUrl, targetKey, { expectedSize, sha256, contentType, signal }) {
+      const sourceHref = sourceUrl.href;
+      const source = await fetch(sourceHref, { method: "HEAD", redirect: "error", signal });
+      const sourceEtag = source.headers.get("etag");
+      if (
+        source.status !== 200 ||
+        source.headers.get("content-length") !== String(expectedSize) ||
+        source.headers.get("x-ms-meta-sha256") !== sha256 ||
+        !sourceEtag || !/^"[^"\r\n]+"$/.test(sourceEtag)
+      ) {
+        throw new StorageCopyInvariantError("source changed");
+      }
+
+      const target = container().getBlockBlobClient(targetKey);
+      const result = await target.syncUploadFromURL(sourceHref, {
+        abortSignal: signal,
+        sourceConditions: { ifMatch: sourceEtag },
+        copySourceBlobProperties: false,
+        metadata: { sha256 },
+        blobHTTPHeaders: { blobContentType: contentType },
+      });
+      if (!result.etag) throw new StorageCopyInvariantError("copy verification");
+      const copied = await target.getProperties({
+        abortSignal: signal,
+        conditions: { ifMatch: result.etag },
+      });
+      if (
+        copied.etag !== result.etag ||
+        copied.contentLength !== expectedSize ||
+        copied.contentType !== contentType
+      ) {
+        throw new StorageCopyInvariantError("copy verification");
+      }
+    },
+
     async deleteFile(key) {
       try {
         await container().getBlobClient(key).delete();

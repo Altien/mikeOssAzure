@@ -1,4 +1,4 @@
-import type { AssistantEvent as WireAssistantEvent } from "@mike/contracts";
+import type { AssistantEvent as WireAssistantEvent, ProjectLabel } from "@mike/contracts";
 // Shared TypeScript types for Mike AI legal assistant
 // Upstream divergence (OSS-6, dev-only authority trace): the one dev
 // addition to this otherwise-verbatim file is the AuthorityTraceAssistantEvent
@@ -88,6 +88,7 @@ export interface Project {
   name: string;
   cm_number: string | null;
   practice: string | null;
+  labels?: ProjectLabel[];
   /** Whether this project's shared memory.md is active. */
   memory_enabled: boolean;
   created_at: string;
@@ -421,6 +422,9 @@ export interface Message {
   workflow?: { id: string; title: string };
   /** The playbook the user picked to run, shown as a pill. */
   playbook?: { id: string; title: string };
+  /** The saved project prompt and version selected for this user message. */
+  promptId?: string;
+  promptUpdatedAt?: string;
   model?: string;
   reasoning?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
   citations?: Citation[];

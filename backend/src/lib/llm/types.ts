@@ -250,6 +250,7 @@ export type LlmFeature =
     | "tabular"
     | "memory"
     | "playbook"
+    | "judge"
     | "skill-import"
     | "external-source"
     | "unspecified";

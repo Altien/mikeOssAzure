@@ -3,6 +3,11 @@ export type ReportingOwner = "backend";
 
 // Authored wire contracts. No server, browser, UI or storage dependencies.
 
+export type ProjectLabel = {
+  dimension: string;
+  value: string;
+};
+
 export type TabularReviewHistoryStatus = {
   id: string;
   is_running: boolean;
@@ -815,6 +820,20 @@ export interface AuditActorPage {
   nextOffset: number | null;
 }
 
+export interface ProjectPromptInput {
+    title: string;
+    body: string;
+}
+
+export interface ProjectPrompt extends ProjectPromptInput {
+    id: string;
+    projectId: string;
+    position: number;
+    createdBy: string | null;
+    createdAt: string;
+    updatedAt: string;
+}
+
 /** Pooled tenant administration. Credit amounts retain PostgreSQL decimal precision. */
 export type TenantContentKind = "project" | "chat" | "review";
 export interface TenantAdminMember { userId: string; role: "TenantAdmin" | "Member"; displayName: string | null; email: string | null; }
@@ -827,3 +846,163 @@ export interface TenantAdminOverview {
   budget: { monthlyCredits: string | null; perUserCredits: string | null; softThreshold: string | null; usedCredits: string; reservedCredits: string };
   controlPlaneUrl: string | null;
 }
+
+export interface RubricCriterionInput {
+    title: string;
+    passCondition: string;
+    externalId?: string | null;
+    deliverables?: string[] | null;
+}
+
+export interface RubricCriterion extends RubricCriterionInput {
+    id: string;
+    position: number;
+    externalId: string | null;
+    deliverables: string[] | null;
+}
+
+export interface PromptRubric {
+    id: string;
+    promptId: string;
+    version: number;
+    criteria: RubricCriterion[];
+    createdBy: string | null;
+    createdAt: string;
+}
+
+export interface PromptRubricSummary {
+    promptId: string;
+    version: number;
+    criteriaTotal: number;
+}
+
+export type JudgementStatus = "queued" | "running" | "completed" | "cancelled" | "failed";
+
+export interface Judgement {
+    id: string;
+    projectId: string;
+    chatId: string;
+    messageId: string;
+    promptId: string;
+    rubricId: string;
+    rubricVersion: number;
+    latestRubricVersion: number;
+    answerModel: string | null;
+    judgeModel: string;
+    status: JudgementStatus;
+    startedBy: string | null;
+    startedByName: string | null;
+    createdAt: string;
+    startedAt: string | null;
+    completedAt: string | null;
+    criteriaTotal: number;
+    passed: number;
+    failed: number;
+    attempted: number;
+    notJudged: number;
+    cost: string | null;
+}
+
+export interface JudgementResult {
+    criterionId: string;
+    verdict: "pass" | "fail" | "not_judged";
+    reasoning: string | null;
+    tokens: number | null;
+    cost: string | null;
+    /** False when a terminal run ended before attempting this criterion. */
+    attempted: boolean;
+}
+
+export interface JudgementDetail {
+    judgement: Judgement;
+    rubric: PromptRubric;
+    results: JudgementResult[];
+}
+
+export interface JudgementResultPage {
+    cursor: string;
+    rubric?: PromptRubric;
+    results: JudgementResult[];
+}
+
+export interface JudgementEligibility {
+    messageId: string;
+    promptId: string;
+    rubricVersion: number;
+    judgementId?: string;
+    judgementStatus?: JudgementStatus;
+}
+
+export interface JudgementPreview {
+    promptId: string;
+    rubricVersion: number;
+    criteriaTotal: number;
+    answerModel: string | null;
+    judgeModel: string;
+    estimatedSeconds: number;
+    estimatedCost: string | null;
+    estimatedTokens: number;
+    documentSetToken: string;
+}
+
+export type StartJudgementResult = { judgement: Judgement } | { preview: JudgementPreview };
+
+export interface DemoCatalogueStatus {
+    enabled: boolean;
+    configured: boolean;
+    managed: boolean;
+    canManage: boolean;
+    canConfigure: boolean;
+}
+
+export interface DemoCatalogueSettings extends DemoCatalogueStatus {
+    baseUrl: string | null;
+}
+
+export interface DemoCatalogueTask {
+    id: string;
+    taskVersion: number;
+    title: string;
+    catalogueSource: { id: string; name: string };
+    labels: ProjectLabel[];
+    documentCount: number;
+    totalDocumentBytes: number;
+    criteriaCount: number;
+    startedProjectId: string | null;
+}
+
+export interface DemoCatalogueTaskPage {
+    tasks: DemoCatalogueTask[];
+    total: number;
+    facets: { practice_area: string[]; jurisdiction: string[]; work_type: string[] };
+}
+
+export interface DemoCatalogueDocument {
+    id: string;
+    filename: string;
+    relativePath: string;
+    size: number;
+    contentType: string;
+    sha256: string;
+    text?: { sha256: string; size: number; formatVersion: string };
+}
+
+export interface DemoCatalogueTaskPreview extends DemoCatalogueTask {
+    prompt: ProjectPromptInput;
+    rubric: { criteria: RubricCriterionInput[] };
+    licence: string;
+    attribution: string;
+    documents: DemoCatalogueDocument[];
+}
+
+export interface DemoCatalogueStart {
+    projectId: string;
+    promptId: string;
+    prompt: Pick<ProjectPrompt, "id" | "title" | "body" | "updatedAt">;
+}
+
+export type DemoCatalogueStartStatus = {
+    jobId: string;
+    documentsDone: number;
+    documentsTotal: number;
+} & ({ status: "queued" | "preparing" | "failed"; result: null } | { status: "completed"; result: DemoCatalogueStart });

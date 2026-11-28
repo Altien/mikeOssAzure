@@ -20,3 +20,9 @@ export async function deleteProjectsByIds(db: Db, projectIds: string[]) {
     await completeInlineDocumentCleanup(db, keys);
     return ownedProjectIds.length;
 }
+
+/** Delete the incomplete private project only after its own job has failed. */
+export async function discardFailedDemoCatalogueProject(db: Db, jobId: string): Promise<void> {
+    const { error } = await db.rpc("discard_failed_demo_catalogue_project", { p_job_id: jobId });
+    if (error) throw error;
+}
