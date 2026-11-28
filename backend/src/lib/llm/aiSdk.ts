@@ -616,6 +616,13 @@ export function withPrefixCacheHints(
   };
 }
 
+/**
+ * The finish reason onUsage reports for the follow-up step: its tool call
+ * records what the finished answer left out and is not a step of the
+ * answer's tool loop, so a step budget must not treat it as one.
+ */
+export const FOLLOW_UP_FINISH_REASON = "follow-up";
+
 export async function streamAiSdk(
   params: StreamChatParams,
   config: AiSdkAdapterConfig,
@@ -926,6 +933,7 @@ export async function streamAiSdk(
     };
     const forwardUsage = (
       part: Extract<AiSdk.TextStreamPart<ToolSet>, { type: "finish-step" }>,
+      finishReason: string = part.finishReason,
     ) => {
       if (
         part.usage.inputTokens === undefined &&
@@ -942,7 +950,7 @@ export async function streamAiSdk(
           ...(part.usage.inputTokenDetails?.cacheWriteTokens !== undefined &&
             { cacheWriteTokens: part.usage.inputTokenDetails.cacheWriteTokens }),
         },
-        part.finishReason,
+        finishReason,
       );
     };
 
@@ -1115,13 +1123,35 @@ export async function streamAiSdk(
     }
 
     // Only an answer the model finished on its own is checked: one cut off
-    // or halted is already explained by its notice. Dev: only the stop
+    // or halted is already explained by its notice. A run whose last step
+    // had to be tool-free has no step left for one. Dev: only the stop
     // notice counts here; dev's planning-restart and context-condensed
     // notices describe a finished answer, which is still checked.
     const followUp =
-      !halted && lastFinishReason === "stop" ? params.followUp?.(fullText) : null;
+      !halted &&
+      lastFinishReason === "stop" &&
+      !(params.finishWithoutToolsOnLastStep && iteration >= maxIterations)
+        ? params.followUp?.(fullText)
+        : null;
     if (followUp && functionTools?.[followUp.tool]) {
       try {
+        // Dev: the conversation the last call of the answer ended with (after
+        // any length continuation or recovery; see startStream). The
+        // answer's own messages are those after the turn's input.
+        const conversation = await result.conversation();
+        const answerMessages = conversation.slice(cacheHints.messages.length);
+        // The provider's own search runs wherever it is defined, so it is
+        // defined only when the answer's history already holds its calls.
+        const searched = answerMessages.some(
+          (message) =>
+            message.role === "assistant" &&
+            Array.isArray(message.content) &&
+            message.content.some(
+              (part) =>
+                part.type === "tool-call" &&
+                part.toolName === PROVIDER_WEB_SEARCH_TOOL,
+            ),
+        );
         const followUpTools = toAiSdkTools(
           params.tools ?? [],
           params.runTools,
@@ -1135,15 +1165,14 @@ export async function streamAiSdk(
         );
         const followUpResult = sdk.streamText({
           ...callOptions,
-          // Dev: the conversation the last call of the answer ended with
-          // (after any length continuation or recovery; see startStream).
           messages: [
-            ...(await result.conversation()),
+            ...conversation,
             { role: "user", content: followUp.instruction },
           ],
-          tools: webSearch
-            ? { ...followUpTools, [PROVIDER_WEB_SEARCH_TOOL]: webSearch.tool }
-            : followUpTools,
+          tools:
+            webSearch && searched
+              ? { ...followUpTools, [PROVIDER_WEB_SEARCH_TOOL]: webSearch.tool }
+              : followUpTools,
           // The step's tool runs; the model is not asked again.
           stopWhen: sdk.stepCountIs(1),
           // Dev: fit to the context budget and take the step's credit hold.
@@ -1193,7 +1222,7 @@ export async function streamAiSdk(
               }
               break;
             case "finish-step":
-              forwardUsage(part);
+              forwardUsage(part, FOLLOW_UP_FINISH_REASON);
               // Usage ledger (issue 015): one provider request per step.
               if (!meter?.reservation) meter?.addStep(part.usage, part.response?.id);
               break;
