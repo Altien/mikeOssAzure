@@ -18,6 +18,7 @@ import {
     X,
 } from "lucide-react";
 import type { ProjectPrompt } from "@mike/contracts";
+import { PlaybookSkeuoIcon } from "../shared/AppSidebarSkeuoIcons";
 import { AddDocButton } from "./AddDocButton";
 import { ProjectPromptsMenu } from "./ProjectPromptsMenu";
 import { PlaybookPickerModal } from "../playbooks/PlaybookPickerModal";
@@ -810,6 +811,7 @@ function ChatInputForChatImpl(
                             {selectedPlaybook && (
                                 <PlaybookPillUI
                                     title={selectedPlaybook.title}
+                                    icon={<PlaybookSkeuoIcon className="h-3.5 w-3.5" />}
                                     onOpen={() => {
                                         setPlaybookModalInitialId(
                                             selectedPlaybook.id,
