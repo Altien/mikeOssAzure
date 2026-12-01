@@ -63,7 +63,8 @@ import { Modal } from "@/app/components/modals/Modal";
 import { ModalFieldLabel } from "@/app/components/modals/ModalFieldLabel";
 import { ModalSelect } from "@/app/components/modals/ModalSelect";
 import { ModalTextInput } from "@/app/components/modals/ModalTextInput";
-import { modelDisplayName, SETTINGS_MODELS } from "@mike/client";
+import { allRouterModelOptions, modelDisplayName } from "@mike/client";
+import { useModelRouterSelections } from "@/app/hooks/useModelRouterSelections";
 import { useConfiguredModels } from "@/app/hooks/useConfiguredModels";
 import { usePathParams } from "@/app/lib/usePathParams";
 import { useModelApiKeys } from "@/app/hooks/useModelApiKeys";
@@ -210,16 +211,17 @@ function PlaybooksWorkspace() {
   const [savedFilesOpen, setSavedFilesOpen] = useState(false);
   const apiKeys = useModelApiKeys();
   const configuredModels = useConfiguredModels();
+  const routerSelections = useModelRouterSelections();
   const configuredModelOptions = useMemo(
     () => [
-      ...SETTINGS_MODELS,
+      ...allRouterModelOptions(routerSelections ?? {}),
       ...configuredModels.map((model) => ({
         ...model,
         label: modelDisplayName(model.id),
         source: "Configured" as const,
       })),
     ],
-    [configuredModels],
+    [configuredModels, routerSelections],
   );
   const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
   // The URL decides which playbook is open; selection follows it at once so

@@ -242,6 +242,8 @@ describe("backend architecture", () => {
       ["lib/schemaCheck.ts", "startup check of applied migrations"],
       ["lib/stampRuntime.ts", "read-only startup metadata and platform credential readiness before any tenant traffic"],
       ["modules/platform/platform.healthDatabase.ts", "passphrase-gated read-only health page: install metadata, tenant counts and the job queue span tenants"],
+      ["modules/models/models.service.ts", "catalogue refresh queue: token-checked tenant or the configured install tenant; platform-only RPC"],
+      ["modules/orgs/orgs.apiKeys.ts", "Marketplace member-key policy is an installation setting; verified tenant administrator and organisation membership precede the platform-only RPC"],
       ["jobs/maintenance.ts", "stale-work sweep spans tenants"],
       ["lib/logging/tenantDebugStore.ts", "debug-log switch poll reads every tenant's debug_log_until"],
       ["jobs/syncWorkflows.ts", "global workflow catalog sync"],

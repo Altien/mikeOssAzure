@@ -11,12 +11,8 @@ import { completeWithProvider, streamWithProvider } from "./providers";
 import { validBaseUrl } from "./registry";
 import { hasApiKeyForModel, resolveEffectiveChatModel } from "../modelSelection";
 
-const TOKENJUICE = {
-  TOKENJUICE_API_KEY: "org-tokenjuice-key",
-  TOKENJUICE_BASE_URL: "https://tj.example.test/api/v1/",
-  TOKENJUICE_MODELS: "juice-large, vendor/juice-small",
-};
-const META = { META_API_KEY: "org-meta-key", META_MODELS: "muse-spark-1.1" };
+const META = { META_API_KEY: "org-meta-key", META_MODELS: "muse-spark-1.1, vendor/muse-small" };
+const PROXIED = { ...META, META_BASE_URL: "https://meta-proxy.example.test/api/v1/" };
 
 function stubAll(values: Record<string, string>) {
   for (const [name, value] of Object.entries(values)) vi.stubEnv(name, value);
@@ -46,9 +42,6 @@ describe("administrator-entered providers", () => {
   beforeEach(() => {
     stubAll({
       KEY_VAULT_NAME: "",
-      TOKENJUICE_API_KEY: "",
-      TOKENJUICE_BASE_URL: "",
-      TOKENJUICE_MODELS: "",
       META_API_KEY: "",
       META_BASE_URL: "",
       META_MODELS: "",
@@ -61,29 +54,30 @@ describe("administrator-entered providers", () => {
     vi.unstubAllGlobals();
   });
 
-  it("routes both prefixes to their own provider", () => {
-    expect(providerForModel("tokenjuice/juice-large")).toBe("tokenjuice");
+  it("routes the meta/ prefix to Meta and keeps unsafe names out", () => {
     expect(providerForModel("meta/muse-spark-1.1")).toBe("meta");
-    expect(resolveModel("tokenjuice/vendor/juice-small", "")).toBe("tokenjuice/vendor/juice-small");
-    expect(resolveModel("tokenjuice/../secrets", "")).toBe("");
+    expect(resolveModel("meta/vendor/muse-small", "")).toBe("meta/vendor/muse-small");
+    expect(resolveModel("meta/../secrets", "")).toBe("");
+    // TokenJuice closed in 2026-11: a chat that saved one of its ids falls back.
+    expect(resolveModel("tokenjuice/juice-large", "")).toBe("");
   });
 
   it("calls the configured URL and model with the organisation key, never a personal one", async () => {
-    stubAll(TOKENJUICE);
+    stubAll(PROXIED);
     const fetchMock = stubFetch();
     await completeWithProvider({
-      model: "tokenjuice/vendor/juice-small",
+      model: "meta/vendor/muse-small",
       user: "hello",
-      apiKeys: { tokenjuice: "personal-key" },
+      apiKeys: { meta: "personal-key" },
     });
     const sent = sentRequest(fetchMock);
-    expect(sent.url).toBe("https://tj.example.test/api/v1/chat/completions");
-    expect(sent.authorization).toBe("Bearer org-tokenjuice-key");
-    expect(sent.body.model).toBe("vendor/juice-small");
+    expect(sent.url).toBe("https://meta-proxy.example.test/api/v1/chat/completions");
+    expect(sent.authorization).toBe("Bearer org-meta-key");
+    expect(sent.body.model).toBe("vendor/muse-small");
   });
 
   it("sends no output limit unless an operator sets one", async () => {
-    stubAll({ ...TOKENJUICE, ...META });
+    stubAll(META);
     async function streamedLimit(model: string) {
       const fetchMock = vi.fn(async () => new Response(
         `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
@@ -94,7 +88,6 @@ describe("administrator-entered providers", () => {
       return sentRequest(fetchMock as never).body.max_tokens;
     }
 
-    expect(await streamedLimit("tokenjuice/juice-large")).toBeUndefined();
     expect(await streamedLimit("meta/muse-spark-1.1")).toBeUndefined();
 
     vi.stubEnv("LLM_MAX_OUTPUT_TOKENS", "2048");
@@ -115,14 +108,14 @@ describe("administrator-entered providers", () => {
   });
 
   it("asks for usage when streaming and sends no reasoning", async () => {
-    stubAll(TOKENJUICE);
+    stubAll(META);
     const fetchMock = vi.fn(async () => new Response(
       `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
       { headers: { "Content-Type": "text/event-stream" } },
     ));
     vi.stubGlobal("fetch", fetchMock);
     await streamWithProvider({
-      model: "tokenjuice/juice-large",
+      model: "meta/muse-spark-1.1",
       systemPrompt: "",
       messages: [{ role: "user", content: "hello" }],
       reasoning: "high",
@@ -133,9 +126,6 @@ describe("administrator-entered providers", () => {
   });
 
   it.each([
-    ["tokenjuice/juice-large", {}, "tokenjuice-api-key"],
-    ["tokenjuice/juice-large", { TOKENJUICE_API_KEY: "k" }, "tokenjuice-base-url"],
-    ["tokenjuice/juice-large", { TOKENJUICE_API_KEY: "k", TOKENJUICE_BASE_URL: "https://tj.example.test/v1" }, "tokenjuice-models"],
     ["meta/muse-spark-1.1", {}, "meta-api-key"],
     ["meta/muse-spark-1.1", { META_API_KEY: "k" }, "meta-models"],
   ])("sends an administrator to /install for an absent setting of %s (%#)", async (model, env, secret) => {
@@ -148,69 +138,53 @@ describe("administrator-entered providers", () => {
   });
 
   it("refuses a model the administrator did not list, on the organisation's key", async () => {
-    stubAll(TOKENJUICE);
+    stubAll(META);
     const fetchMock = stubFetch();
-    await expect(completeWithProvider({ model: "tokenjuice/expensive", user: "hello" }))
-      .rejects.toThrow("tokenjuice-models");
+    await expect(completeWithProvider({ model: "meta/expensive", user: "hello" }))
+      .rejects.toThrow("meta-models");
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(await hasApiKeyForModel("tokenjuice/expensive", { tokenjuice: "org-tokenjuice-key" })).toBe(false);
-    expect(await hasApiKeyForModel("tokenjuice/juice-large", { tokenjuice: "org-tokenjuice-key" })).toBe(true);
+    expect(await hasApiKeyForModel("meta/expensive", { meta: "org-meta-key" })).toBe(false);
+    expect(await hasApiKeyForModel("meta/muse-spark-1.1", { meta: "org-meta-key" })).toBe(true);
   });
 
   it("tells chat which setting is missing rather than asking the user for a key", async () => {
-    stubAll({ TOKENJUICE_API_KEY: "k", TOKENJUICE_MODELS: "juice-large" });
+    stubAll({ META_API_KEY: "k" });
     const result = await resolveEffectiveChatModel({
-      requested: "tokenjuice/juice-large",
+      requested: "meta/muse-spark-1.1",
       apiKeys: {},
       userId: "user-1",
       db: {} as never,
     });
     expect(result).toMatchObject({ ok: false, status: 422, code: "missing_api_key" });
-    expect(result).toHaveProperty("detail", expect.stringContaining("tokenjuice-base-url"));
+    expect(result).toHaveProperty("detail", expect.stringContaining("meta-models"));
     expect(result).toHaveProperty("detail", expect.stringContaining("/install"));
   });
 
   it.each([
-    "ftp://tj.example.test/v1",
-    "https://user:pass@tj.example.test/v1",
-    "https://tj.example.test/v1?key=1",
-    "https://tj.example.test/v1#top",
+    "ftp://meta.example.test/v1",
+    "https://user:pass@meta.example.test/v1",
+    "https://meta.example.test/v1?key=1",
+    "https://meta.example.test/v1#top",
     "not a url",
-  ])("rejects the bad base URL %s without calling it", async (bad) => {
-    stubAll({ ...TOKENJUICE, TOKENJUICE_BASE_URL: bad });
+  ])("rejects the bad base URL %s without calling it or falling back to the default", async (bad) => {
+    stubAll({ ...META, META_BASE_URL: bad });
     const fetchMock = stubFetch();
-    await expect(completeWithProvider({ model: "tokenjuice/juice-large", user: "hello" }))
-      .rejects.toThrow(/invalid base URL.*tokenjuice-base-url/);
+    await expect(completeWithProvider({ model: "meta/muse-spark-1.1", user: "hello" }))
+      .rejects.toThrow(/invalid base URL.*meta-base-url/);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(await managedProviderCatalog()).toEqual([]);
     expect(validBaseUrl(bad)).toBe(false);
   });
 
-  it("does not fall back to Meta's default when meta-base-url is bad", async () => {
-    stubAll({ ...META, META_BASE_URL: "ftp://meta.example.test" });
+  it("offers models only once key and model names are set (the URL has a default)", async () => {
     expect(await managedProviderCatalog()).toEqual([]);
-  });
-
-  it("offers models only once key, URL and model name are all set", async () => {
-    expect(await managedProviderCatalog()).toEqual([]);
-
-    vi.stubEnv("TOKENJUICE_API_KEY", TOKENJUICE.TOKENJUICE_API_KEY);
-    expect(await managedProviderCatalog()).toEqual([]);
-    vi.stubEnv("TOKENJUICE_BASE_URL", TOKENJUICE.TOKENJUICE_BASE_URL);
-    expect(await managedProviderCatalog()).toEqual([]);
-    vi.stubEnv("TOKENJUICE_MODELS", TOKENJUICE.TOKENJUICE_MODELS);
-    expect(await managedProviderCatalog()).toEqual([
-      { id: "tokenjuice/juice-large", label: "juice-large", group: "TokenJuice" },
-      { id: "tokenjuice/vendor/juice-small", label: "vendor/juice-small", group: "TokenJuice" },
-    ]);
-
-    // Meta has a default address, so its key and model names are enough.
     vi.stubEnv("META_API_KEY", META.META_API_KEY);
-    expect((await managedProviderCatalog()).map((model) => model.group)).not.toContain("Meta (Muse)");
+    expect(await managedProviderCatalog()).toEqual([]);
     vi.stubEnv("META_MODELS", META.META_MODELS);
-    expect(await managedProviderCatalog()).toContainEqual(
+    expect(await managedProviderCatalog()).toEqual([
       { id: "meta/muse-spark-1.1", label: "muse-spark-1.1", group: "Meta (Muse)" },
-    );
+      { id: "meta/vendor/muse-small", label: "vendor/muse-small", group: "Meta (Muse)" },
+    ]);
   });
 
   it("parses model lists and rejects names unsafe in a URL", () => {

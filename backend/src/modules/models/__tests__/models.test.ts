@@ -3,7 +3,7 @@ import express from "express";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getUserApiKeys, getOrgWorkKeys, memberOf, guardedFetch, tenant, reportError } = vi.hoisted(
+const { getUserApiKeys, getOrgWorkKeys, memberOf, guardedFetch, tenant, reportError, readMemberModelCredential, memberModelsRpc } = vi.hoisted(
     () => ({
         getUserApiKeys: vi.fn(),
         // The keys an organization's work runs on, by organization id.
@@ -13,6 +13,8 @@ const { getUserApiKeys, getOrgWorkKeys, memberOf, guardedFetch, tenant, reportEr
         guardedFetch: vi.fn(),
         tenant: { current: undefined as { tenantId: string } | undefined },
         reportError: vi.fn(),
+        readMemberModelCredential: vi.fn(),
+        memberModelsRpc: vi.fn(),
     }),
 );
 
@@ -48,6 +50,7 @@ vi.mock("../../../middleware/auth", () => ({
 // Only the workspace check reads the database here: org_members, by id.
 vi.mock("../../../lib/supabase", () => ({
     createServerSupabase: vi.fn(() => ({
+        rpc: memberModelsRpc,
         from: vi.fn(() => {
             let orgId = "";
             const query = {
@@ -70,6 +73,7 @@ vi.mock("../../../lib/supabase", () => ({
 }));
 
 vi.mock("../../../lib/providerCredentials/index", () => ({
+    readMemberModelCredential,
     getOrganisationApiKeys: (...args: unknown[]) => getUserApiKeys(...args),
     getUserApiKeys: (...args: unknown[]) => getUserApiKeys(...args),
     // Personal work runs on the caller's own keys; an organization's on its.
@@ -87,6 +91,7 @@ import {
 import { BlockedDestinationError } from "../../../lib/blockedDestination";
 
 const app = express();
+app.use(express.json());
 app.use("/api/models", modelsRouter);
 
 describe("GET /api/models/openrouter", () => {
@@ -136,7 +141,6 @@ describe("GET /api/models/openrouter", () => {
     it("lists administrator-entered models for every picker, with no address or key", async () => {
         vi.stubEnv("KEY_VAULT_NAME", "");
         vi.stubEnv("META_BASE_URL", "");
-        vi.stubEnv("TOKENJUICE_API_KEY", "");
         vi.stubEnv("META_API_KEY", "secret-meta-value");
         vi.stubEnv("META_MODELS", "muse-spark-1.1");
         try {
@@ -151,7 +155,6 @@ describe("GET /api/models/openrouter", () => {
             });
             expect(response.text).not.toContain("secret-meta-value");
             expect(response.text).not.toContain("api.meta.ai");
-            expect(response.text).not.toContain("tokenjuice");
         } finally {
             vi.unstubAllEnvs();
         }
@@ -723,6 +726,102 @@ describe("GET /models/bedrock", () => {
     });
 });
 
+describe("keyed model catalogues", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("reuses the OpenAI list and fetches a fresh one when requested", async () => {
+        const key = "openai-catalogue-test-key";
+        getUserApiKeys.mockResolvedValue({ openai: key });
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce(Response.json({ data: [{ id: "gpt-first" }, { id: key }] }))
+            .mockResolvedValueOnce(Response.json({ data: [{ id: "gpt-latest" }] }));
+        vi.stubGlobal("fetch", fetchMock);
+        const endpoint = "/api/models/openai";
+        const first = await request(app).get(endpoint);
+        expect(first.body.models).toEqual([{ id: "gpt-first", label: "gpt-first" }]);
+        expect((await request(app).get(endpoint)).body).toEqual(first.body);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect((await request(app).get(`${endpoint}?refresh=true`)).body.models[0].id).toBe("gpt-latest");
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("offers only Gemini models supporting generateContent", async () => {
+        getUserApiKeys.mockResolvedValue({ gemini: "gemini-catalogue-test-key" });
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ models: [
+            { name: "models/gemini-account-model", supportedGenerationMethods: ["generateContent"] },
+            { name: "models/embedding-model", supportedGenerationMethods: ["embedContent"] },
+        ] })));
+        const response = await request(app).get("/api/models/gemini");
+        expect(response.body.models).toEqual([{ id: "gemini-account-model", label: "gemini-account-model" }]);
+    });
+
+    it.each([
+        ["claude", "claude-sonnet-5-5"],
+        ["mistral", "mistral-large-4"],
+        ["kimi", "kimi-k3"],
+        ["zai", "glm-5"],
+        ["cohere", "command-a-03-2025"],
+    ])("returns fixed %s models when the provider list fails", async (provider, model) => {
+        getUserApiKeys.mockResolvedValue({ [provider]: "catalogue-fallback-test-key" });
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("private provider response", { status: 401 })));
+        const response = await request(app).get(`/api/models/${provider}?refresh=true`);
+        expect(response.status).toBe(200);
+        expect(response.body.models).toContainEqual({ id: model, label: model });
+        expect(JSON.stringify(response.body)).not.toContain("private provider response");
+    });
+});
+
+describe("member models", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each(["listed", "any"] as const)("lists and saves only the member's allowed models in %s mode", async (mode) => {
+        const key = `member-private-key-${mode}`;
+        readMemberModelCredential.mockResolvedValue({
+            provider: "openai", key, version: "encrypted-key-version",
+            settings: { member_key_policies: { openai: mode }, member_key_models: ["openai/test-listed"] },
+        });
+        const fetchMock = vi.fn().mockResolvedValue(Response.json({ data: [
+            { id: "test-listed" }, { id: "test-other" }, { id: key },
+        ] }));
+        vi.stubGlobal("fetch", fetchMock);
+        memberModelsRpc.mockResolvedValue({ data: true, error: null });
+
+        const result = await request(app).get("/api/models/openai/member-catalogue");
+        expect(result.status).toBe(200);
+        expect(result.body.models.map(({ id }: { id: string }) => id))
+            .toEqual(mode === "listed" ? ["test-listed"] : ["test-listed", "test-other"]);
+        expect(result.text).not.toContain(key);
+        expect(result.text).not.toContain("encrypted-key-version");
+        expect(fetchMock).toHaveBeenCalledWith("https://api.openai.com/v1/models", expect.objectContaining({
+            headers: { Authorization: `Bearer ${key}` },
+        }));
+        expect(readMemberModelCredential).toHaveBeenCalledWith("user-1", "openai", expect.any(Object));
+
+        const endpoint = "/api/models/openai/member-models";
+        const denied = await request(app).put(endpoint).send({ model_ids: ["not-listed-by-provider"] });
+        expect(denied.status).toBe(400);
+        expect(memberModelsRpc).not.toHaveBeenCalled();
+        if (mode === "listed") {
+            expect((await request(app).put(endpoint).send({ model_ids: ["test-other"] })).status).toBe(400);
+        }
+        const allowed = mode === "listed" ? "test-listed" : "test-other";
+        const saved = await request(app).put(endpoint).send({ model_ids: [allowed] });
+        expect(saved.body).toEqual({ models: [allowed] });
+        expect(memberModelsRpc).toHaveBeenCalledWith("replace_member_router_models", {
+            p_user_id: "user-1", p_router: "openai", p_model_ids: [allowed], p_key_iv: "encrypted-key-version",
+        });
+    });
+
+    it("does not use the shared key when the member key is unavailable", async () => {
+        readMemberModelCredential.mockResolvedValue(null);
+        const fetchMock = vi.fn();
+        vi.stubGlobal("fetch", fetchMock);
+        const response = await request(app).get("/api/models/openai/member-catalogue");
+        expect(response.status).toBe(403);
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+});
+
 describe("GET /models/xai", () => {
     const fetchMock = vi.fn();
     beforeEach(() => {
@@ -889,7 +988,6 @@ describe("configured managed models carry the tenant's free price", () => {
         getUserApiKeys.mockResolvedValue({});
         vi.stubEnv("KEY_VAULT_NAME", "");
         vi.stubEnv("META_BASE_URL", "");
-        vi.stubEnv("TOKENJUICE_API_KEY", "");
         vi.stubEnv("META_API_KEY", "secret-meta-value");
         vi.stubEnv("META_MODELS", "free-one,paid-one");
         tenant.current = { tenantId: "tenant-a" };

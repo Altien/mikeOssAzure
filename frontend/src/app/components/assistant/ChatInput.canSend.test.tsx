@@ -90,6 +90,8 @@ function mockProfile(lastSelectedChatModel?: string) {
     vi.mocked(useUserProfile).mockReturnValue({
         profile: {
             lastSelectedChatModel,
+            // There is no built-in model list, so the chosen model must be a listed one.
+            openaiModels: ["gpt-6-luna"],
             openRouterModels: [],
             vercelModels: [],
             openCodeGoModels: [],
@@ -157,7 +159,7 @@ describe("ChatInput canSend gating", () => {
 
     it("inserts a prompt without sending and retains its version through draft edits", async () => {
         const user = userEvent.setup();
-        mockProfile("claude-sonnet-4-6");
+        mockProfile("gpt-6-luna");
         vi.mocked(listProjectPrompts).mockResolvedValue([reviewPrompt]);
         const onSubmit = renderInput(true);
         const input = screen.getByRole("combobox");
@@ -184,7 +186,7 @@ describe("ChatInput canSend gating", () => {
 
     it("prefills a started demo prompt without sending it", async () => {
         const user = userEvent.setup();
-        mockProfile("claude-sonnet-4-6");
+        mockProfile("gpt-6-luna");
         const ref = createRef<ChatInputHandle>();
         const onSubmit = vi.fn();
         render(<ChatInput ref={ref} projectId="p1" onSubmit={onSubmit} onCancel={vi.fn()} isLoading={false} />);
@@ -202,7 +204,7 @@ describe("ChatInput canSend gating", () => {
 
     it.each(["", " \n "])("clears the selected prompt when the draft becomes empty (%j)", async (emptyDraft) => {
         const user = userEvent.setup();
-        mockProfile("claude-sonnet-4-6");
+        mockProfile("gpt-6-luna");
         vi.mocked(listProjectPrompts).mockResolvedValue([reviewPrompt]);
         const onSubmit = renderInput(true);
 
@@ -265,7 +267,7 @@ describe("ChatInput canSend gating", () => {
 
     it("keeps the draft sendable after its selected prompt is deleted", async () => {
         const user = userEvent.setup();
-        mockProfile("claude-sonnet-4-6");
+        mockProfile("gpt-6-luna");
         vi.mocked(listProjectPrompts).mockResolvedValue([reviewPrompt]);
         vi.mocked(deleteProjectPrompt).mockResolvedValue(undefined);
         const onSubmit = renderInput(true);

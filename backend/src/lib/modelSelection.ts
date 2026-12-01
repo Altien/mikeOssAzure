@@ -36,6 +36,7 @@ import {
     type RouterModelSelections,
 } from "./routerModels";
 import { resolveRequestedModel } from "./routerModels";
+import { memberApiKeysFor } from "./llm/memberKeys";
 import { type Db } from "./supabase";
 import { UserFacingError } from "./safeError";
 
@@ -85,7 +86,7 @@ export function resolveEffectiveReasoningLevel(args: {
  */
 export function normalizeOptionalModelPreference(
     value: string | null | undefined,
-    routerModels: RouterModelSelections,
+    routerModels: Partial<RouterModelSelections>,
 ): string | null {
     const resolved = resolveModel(value, "");
     if (!resolved || !isRouterModelSelected(resolved, routerModels)) return null;
@@ -99,6 +100,7 @@ export async function hasApiKeyForModel(
 ): Promise<boolean> {
     const provider = providerForModel(model);
     if (isProviderDisabled(provider, apiKeys)) return false;
+    if (await memberApiKeysFor(model, apiKeys)) return true;
     if (provider === "openai-compatible") {
         const configured = getConfiguredModel(model);
         return configured !== null &&
@@ -274,8 +276,10 @@ export function titleModelForChat(
         case "azure-foundry":
         case "vertex":
         case "xai":
+        case "zai":
+        case "deepseek":
+        case "cohere":
         case "custom":
-        case "tokenjuice":
         case "meta":
             return resolvedChatModel;
     }

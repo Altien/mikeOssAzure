@@ -59,6 +59,7 @@ vi.mock("../../../lib/mcpConnectors", () => ({
     updateUserMcpConnector: vi.fn(),
 }));
 vi.mock("../../../lib/providerCredentials/index", () => ({
+    memberKeyAllowed: vi.fn(async () => false),
     getUserApiKeyStatus: (...args: unknown[]) => getUserApiKeyStatus(...args),
     getUserApiKeys: vi.fn(async () => ({})),
     hasEnvApiKey: vi.fn(() => false),

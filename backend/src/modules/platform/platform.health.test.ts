@@ -404,7 +404,6 @@ describe("the whole page, against fake services", () => {
       GEMINI_API_KEY: "",
       OPENROUTER_API_KEY: "",
       OPENCODE_API_KEY: "",
-      TOKENJUICE_API_KEY: "",
       META_API_KEY: "",
       COURTLISTENER_API_TOKEN: "",
       DIAGNOSTICS_HEALTH_TOKEN: SENTINELS.diagnosticsToken,
@@ -1148,23 +1147,20 @@ describe("the whole page, against fake services", () => {
       expect(result.detail).toContain("Present but invalid format: OpenRouter API key.");
     });
 
-    it("names TokenJuice and Meta, as configured only once complete and without their values", async () => {
-      vi.stubEnv("TOKENJUICE_API_KEY", "secret-tokenjuice-value");
-      vi.stubEnv("TOKENJUICE_MODELS", "juice-large");
-      vi.stubEnv("TOKENJUICE_BASE_URL", "");
+    it("names Meta, as configured only once complete and without its values", async () => {
       vi.stubEnv("META_API_KEY", "secret-meta-value");
-      vi.stubEnv("META_MODELS", "muse-spark-1.1");
+      vi.stubEnv("META_MODELS", "");
       vi.stubEnv("META_BASE_URL", "");
-      const partial = await check();
-      expect(partial.detail).toMatch(/Configured: [^.]*Meta \(Muse\)/);
-      expect(partial.detail).toMatch(/Not configured: [^.]*TokenJuice/);
-      vi.stubEnv("TOKENJUICE_BASE_URL", "ftp://tj.example.test");
-      expect((await check()).detail).toContain("Present but invalid format: TokenJuice.");
+      expect((await check()).detail).toMatch(/Not configured: [^.]*Meta \(Muse\)/);
+      vi.stubEnv("META_MODELS", "muse-spark-1.1");
+      vi.stubEnv("META_BASE_URL", "ftp://meta.example.test");
       resetHealthRunForTests();
-      vi.stubEnv("TOKENJUICE_BASE_URL", "https://tj.example.test/v1");
+      expect((await check()).detail).toContain("Present but invalid format: Meta (Muse).");
+      resetHealthRunForTests();
+      vi.stubEnv("META_BASE_URL", "https://meta-proxy.example.test/v1");
       const complete = await check();
-      expect(complete.detail).toMatch(/Configured: [^.]*TokenJuice/);
-      for (const value of ["secret-tokenjuice-value", "secret-meta-value", "tj.example.test", "juice-large"]) {
+      expect(complete.detail).toMatch(/Configured: [^.]*Meta \(Muse\)/);
+      for (const value of ["secret-meta-value", "meta-proxy.example.test", "muse-spark-1.1"]) {
         expect(complete.detail).not.toContain(value);
       }
     });

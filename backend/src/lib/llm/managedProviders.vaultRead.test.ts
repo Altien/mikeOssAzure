@@ -48,7 +48,6 @@ describe("a base URL that cannot be read from Key Vault", () => {
     vi.stubEnv("TENANCY_MODE", "single");
     vi.stubEnv("KEY_VAULT_NAME", "test-vault");
     vi.stubEnv("META_BASE_URL", "");
-    vi.stubEnv("TOKENJUICE_BASE_URL", "");
     mocks.vault.set("meta-api-key", "org-key");
     mocks.vault.set("meta-models", "muse-spark-1.1");
   });

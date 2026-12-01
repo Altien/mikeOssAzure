@@ -40,6 +40,7 @@ export {
     normalizeOrgRouterSlug,
   type OrgApiKeySettings,
 } from "./orgs.apiKeys";
+export { saveInstallMemberKeyPolicy } from "./orgs.apiKeys";
 
 export {
     getOrgLogo,

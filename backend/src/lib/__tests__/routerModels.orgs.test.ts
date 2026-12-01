@@ -6,6 +6,15 @@ import {
     replaceOrgRouterModels,
     resolveRequestedModel,
 } from "../routerModels";
+import { makeFakeDb } from "../../test/helpers/fakeDb";
+import type { TenantSettings } from "../tenantSettings";
+import type { Db } from "../supabase";
+import { runWithTenant } from "../tenantContext";
+
+const memberPolicy = vi.hoisted(() => ({
+    settings: null as Pick<TenantSettings, "member_key_policies" | "member_key_models"> | null,
+}));
+vi.mock("../tenantSettings", () => ({ getTenantSettings: async () => memberPolicy.settings }));
 
 // Whose model list governs a request. A router's list belongs to whoever's
 // key it runs on: the organization's where it holds that router's key, and
@@ -174,6 +183,48 @@ describe("getEffectiveRouterModels", () => {
 });
 
 describe("resolveRequestedModel inside an organization", () => {
+    it("does not let a personal workspace run shared keys using a legacy profile selection", async () => {
+        const { db } = firm();
+        await runWithTenant({ tenantId: "test-tenant", userId: USER }, async () => {
+            expect((await getEffectiveRouterModels(USER, null, db)).openrouter).toEqual([]);
+            await expect(resolveRequestedModel("openrouter/mine/or-model", "", USER, db, "throw")).rejects.toThrow();
+        });
+    });
+
+    it("uses only member selections for the current key version and current policy", async () => {
+        const db = makeFakeDb(({ table, filters }) => {
+            if (table === "org_members") return { data: { org_id: ORG, user_id: USER } };
+            if (table === "user_api_keys") return { data: [{ provider: "openai", iv: "current" }] };
+            if (table === "user_router_models" && filters.some(([_, column, value]) => column === "router" && value === "openai")) {
+                return { data: [
+                    { model_id: "team-allowed", member_key_iv: "current" },
+                    { model_id: "team-disallowed", member_key_iv: "current" },
+                    { model_id: "stale-version", member_key_iv: "old" },
+                ] };
+            }
+            return { data: [] };
+        }).db as unknown as Db;
+        memberPolicy.settings = {
+            member_key_policies: { openai: "listed" },
+            member_key_models: ["openai/team-allowed", "openai/stale-version"],
+        };
+        try {
+            expect((await getEffectiveRouterModels(USER, ORG, db)).openai).toEqual(["team-allowed"]);
+            await expect(resolveRequestedModel("openai/team-allowed", "", USER, db, "throw", ORG)).resolves.toBe("openai/team-allowed");
+            await expect(resolveRequestedModel("openai/team-disallowed", "", USER, db, "throw", ORG)).rejects.toThrow();
+            memberPolicy.settings.member_key_policies = { openai: "any" };
+            expect((await getEffectiveRouterModels(USER, ORG, db)).openai).toEqual(["team-allowed", "team-disallowed"]);
+            await expect(resolveRequestedModel("openai/stale-version", "", USER, db, "throw", ORG)).rejects.toThrow();
+        } finally { memberPolicy.settings = null; }
+    });
+    it("requires an organisation selection even for a built-in provider model", async () => {
+        const { db } = firm();
+        await expect(resolveRequestedModel("gpt-6-astra", "", USER, db, "throw", ORG))
+            .rejects.toThrow(/saved OpenAI models/);
+        await expect(resolveRequestedModel("meta/muse", "", USER, db, "throw", ORG))
+            .resolves.toBe("meta/muse");
+    });
+
     it("accepts a model on the organization's list that the member never saved", async () => {
         const { db } = firm();
         await expect(

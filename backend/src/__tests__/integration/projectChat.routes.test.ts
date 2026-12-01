@@ -102,6 +102,9 @@ function makeQuery(table: string) {
           dbControl.assistantInsertFailures -= 1;
           return { data: null, error: { message: "insert failed" } };
         }
+        if (table === "org_router_models") {
+          return { data: [{ router: "gemini", model_id: "gemini-3.8-flash" }], error: null };
+        }
         return result;
       })
       .then(resolve, reject);

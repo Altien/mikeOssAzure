@@ -6,7 +6,7 @@ import type { Db } from "../../lib/supabase";
 import { alwaysReasons, isAllowedModelId, normalizeReasoningLevelForModel, providerForModel } from "../../lib/llm";
 import { COMPLETION_REASONING_HEADROOM_TOKENS, type CompletionJsonSchema } from "../../lib/llm/aiSdk";
 import { estimateTokens, inputBudgetFor } from "../../lib/llm/contextBudget";
-import { memberApiKeysFor, memberKeyModels } from "../../lib/llm/memberKeys";
+import { memberApiKeysFor } from "../../lib/llm/memberKeys";
 import { getEffectiveApiKeys } from "../../lib/providerCredentials";
 
 // Reasoning comes before the verdict, so a short limit cuts off the verdict on long conversations.
@@ -106,7 +106,8 @@ export async function estimateJudgeUsage(db: Db, args: {
   if (args.criteriaTotal < 1 || await getTenancyMode() === "single") return estimate;
   const provider = providerForModel(args.judgeModel);
   if (await tenantSuppliesProvider(provider)) return estimate;
-  if (args.userId && (await memberKeyModels(provider)).includes(args.judgeModel)) {
+  // memberApiKeysFor applies the tenant's member-key policy for this model.
+  if (args.userId) {
     const keys = await getEffectiveApiKeys(args.userId, args.orgId, db);
     if (await memberApiKeysFor(args.judgeModel, keys)) return estimate;
   }

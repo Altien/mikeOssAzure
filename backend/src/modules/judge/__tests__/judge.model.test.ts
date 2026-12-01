@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getConfig } from "../../../lib/config";
-import { memberApiKeysFor, memberKeyModels } from "../../../lib/llm/memberKeys";
+import { memberApiKeysFor } from "../../../lib/llm/memberKeys";
 import { getEffectiveApiKeys } from "../../../lib/providerCredentials";
 import type { Db } from "../../../lib/supabase";
 import { getTenancyMode } from "../../../lib/tenancyMode";
@@ -15,7 +15,7 @@ vi.mock("../../../lib/tenantContext", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../../lib/tenantContext")>(),
   installTenantId: vi.fn(async () => "installation"),
 }));
-vi.mock("../../../lib/llm/memberKeys", () => ({ memberKeyModels: vi.fn(), memberApiKeysFor: vi.fn() }));
+vi.mock("../../../lib/llm/memberKeys", () => ({ memberApiKeysFor: vi.fn() }));
 vi.mock("../../../lib/providerCredentials", () => ({ getEffectiveApiKeys: vi.fn() }));
 vi.mock("../../../lib/tenantSettings", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../../lib/tenantSettings")>(),
@@ -145,7 +145,6 @@ describe("judge model estimates and response", () => {
 
   it("does not quote platform prices when the member's own key would pay", async () => {
     vi.mocked(getTenancyMode).mockResolvedValue("pooled");
-    vi.mocked(memberKeyModels).mockResolvedValue(["gpt-6-luna"]);
     vi.mocked(getEffectiveApiKeys).mockResolvedValue({ memberKeys: { openai: "mock-key" } });
     vi.mocked(memberApiKeysFor).mockResolvedValue({ openai: "mock-key" });
     const fixture = makeFakeDb();

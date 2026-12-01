@@ -13,7 +13,7 @@ describe("debug records keep real finish reasons and model ids", () => {
       format: "json",
       bound: { tenantId: "contoso" },
     });
-    const model = "tokenjuice/deepseek-ai/DeepSeek-V4.1-Flash-1017";
+    const model = "meta/muse-spark-1.3-contributor";
     logger.debug("llm.step.finish", { model, step: 2, inputTokens: 1, outputTokens: 2, finishReason, rawFinishReason: finishReason });
     const [record] = sink.records();
     expect(record?.data).toMatchObject({ model, finishReason, rawFinishReason: finishReason });

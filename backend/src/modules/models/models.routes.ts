@@ -11,6 +11,10 @@ import { requireAuth } from "../../middleware/auth";
 import { asyncRoute, routerErrorHandler } from "../../middleware/asyncRoute";
 import { createServerSupabase, type Db } from "../../lib/supabase";
 import { sendInternalError } from "../../lib/httpError";
+import { currentTenant } from "../../lib/tenantContext";
+import { getOrgRole, isOrgAdmin } from "../../lib/access";
+import { isMemberKeyProvider } from "../../lib/llm/memberKeys";
+import { sendServiceFailure } from "../../lib/serviceResult";
 import {
     PERSONAL_WORKSPACE,
     resolveWorkspaceFilter,
@@ -23,7 +27,11 @@ import {
     listVercelModels,
     listBedrockModels,
     listCustomEndpointModels,
-    listXaiModels,
+    keyedCatalog,
+    KEYED_CATALOG_PROVIDERS,
+    requestModelRefresh,
+    listMemberProviderModels,
+    saveMemberProviderModels,
 } from "./models.service";
 import { type CatalogFailure, type CatalogResult } from "./models.types";
 
@@ -67,6 +75,7 @@ async function sendCatalog(
         db: Db,
         userId: string,
         orgId?: string | null,
+        refresh?: boolean,
     ) => Promise<CatalogResult>,
 ): Promise<void> {
     const userId = res.locals.userId as string;
@@ -82,7 +91,16 @@ async function sendCatalog(
             workspace.workspace && workspace.workspace !== PERSONAL_WORKSPACE
                 ? workspace.workspace
                 : null;
-        const result = await lookup(db, userId, orgId);
+        const refresh = req.query.refresh === "true";
+        if (refresh && orgId) {
+            const role = await getOrgRole(userId, orgId, db);
+            if (!role || !isOrgAdmin(role)) {
+                res.status(403).json({ detail: "Only organisation administrators can refresh this model list." });
+                return;
+            }
+            await requestModelRefresh(currentTenant()?.tenantId);
+        }
+        const result = await lookup(db, userId, orgId, refresh);
         if (!result.ok) return void sendCatalogFailure(res, result);
         res.json({ models: result.models });
     } catch (error) {
@@ -97,29 +115,52 @@ modelsRouter.get("/configured", requireAuth, asyncRoute(async (_req, res) => {
     res.json({ models });
 }));
 
+modelsRouter.get("/:provider/member-catalogue", requireAuth, asyncRoute(async (req, res) => {
+    const { provider } = req.params;
+    if (!isMemberKeyProvider(provider)) {
+        return void res.status(404).json({ detail: "This provider does not support personal model lists." });
+    }
+    const result = await listMemberProviderModels(
+        createServerSupabase(), res.locals.userId, provider, req.query.refresh === "true",
+    );
+    if (!result.ok) return sendServiceFailure(res, result);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(result.data);
+}));
+
+modelsRouter.put("/:provider/member-models", requireAuth, asyncRoute(async (req, res) => {
+    const { provider } = req.params;
+    if (!isMemberKeyProvider(provider)) {
+        return void res.status(404).json({ detail: "This provider does not support personal model lists." });
+    }
+    const result = await saveMemberProviderModels(createServerSupabase(), res.locals.userId, provider, req.body?.model_ids);
+    if (!result.ok) return sendServiceFailure(res, result);
+    res.json(result.data);
+}));
+
 // GET /models/openrouter
 modelsRouter.get("/openrouter", requireAuth, (req, res) =>
-    sendCatalog(req, res, listOpenRouterModels),
+    sendCatalog(req, res, (db, userId, orgId) => listOpenRouterModels(db, userId, orgId)),
 );
 
 // GET /models/vercel
 modelsRouter.get("/vercel", requireAuth, (req, res) =>
-    sendCatalog(req, res, listVercelModels),
+    sendCatalog(req, res, (db, userId, orgId) => listVercelModels(db, userId, orgId)),
 );
 
 // GET /models/opencode-go
 modelsRouter.get("/opencode-go", requireAuth, (req, res) =>
-    sendCatalog(req, res, listOpenCodeGoModels),
+    sendCatalog(req, res, (db, userId, orgId) => listOpenCodeGoModels(db, userId, orgId)),
 );
 
 modelsRouter.get("/bedrock", requireAuth, (req, res) =>
     sendCatalog(req, res, listBedrockModels),
 );
 
-// GET /models/xai
-modelsRouter.get("/xai", requireAuth, (req, res) =>
-    sendCatalog(req, res, listXaiModels),
-);
+for (const provider of KEYED_CATALOG_PROVIDERS) {
+    const lookup = keyedCatalog(provider);
+    modelsRouter.get(`/${provider}`, requireAuth, (req, res) => sendCatalog(req, res, lookup));
+}
 
 // GET /models/custom
 modelsRouter.get("/custom", requireAuth, (req, res) =>

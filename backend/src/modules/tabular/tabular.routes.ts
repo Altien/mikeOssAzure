@@ -37,6 +37,7 @@ import { sendInternalError } from "../../lib/httpError";
 import { isReported, reportError, setOperation } from "../../lib/observability/sentry";
 import { AppError } from "../../lib/appError";
 import { sendServiceFailure } from "../../lib/serviceResult";
+import { resolveRequestedModel } from "../../lib/routerModels";
 import {
     AssistantStreamError,
     assistantStreamErrorPayload,
@@ -1170,9 +1171,12 @@ tabularRouter.post("/:reviewId/chat", requireAuth, asyncRoute(async (req, res) =
 
         // Generate title on first exchange
         if (chatId && isFirstExchange && !chatTitle && lastUser.content) {
+            const allowedTitleModel = await resolveRequestedModel(
+                titleModel, selectedChatModel, userId, db, "fallback", orgId,
+            );
             const title = await titleTabularChat(db, {
                 chatId,
-                titleModel,
+                titleModel: allowedTitleModel,
                 userContent: lastUser.content,
                 reviewTitle: clientReviewTitle ?? reviewTitle ?? null,
                 projectName: clientProjectName ?? null,

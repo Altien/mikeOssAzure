@@ -7,17 +7,20 @@ vi.mock("../envSecrets", () => ({
   resolveVercelApiKey: vi.fn(async () => secrets.values.get("ai-gateway-api-key") ?? ""),
 }));
 
-const allowlist = vi.hoisted(() => ({ value: null as string[] | null, memberKeyModels: null as string[] | null }));
+const allowlist = vi.hoisted(() => ({ value: null as string[] | null, memberKeyModels: null as string[] | null,
+  policies: {} as Record<string, "off" | "listed" | "any"> }));
 vi.mock("../tenantSettings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tenantSettings")>()),
   tenantModelAllowlist: vi.fn(async () => allowlist.value),
-  getTenantSettings: vi.fn(async () => allowlist.memberKeyModels && { member_key_models: allowlist.memberKeyModels }),
+  getTenantSettings: vi.fn(async () => ({ member_key_models: allowlist.memberKeyModels, member_key_policies: allowlist.policies })),
 }));
 
 import { getApiKeyStatusFor, getUserApiKeyStatus, normalizeApiKeyProvider, orgKeyOwner } from "./store";
 // Dev: the personal/pooled save policy is exercised alongside the store it guards.
 import { saveApiKey } from "../../modules/user/user.apiKeys";
 import { freezeTenancyMode, resetFrozenTenancyModeForTests } from "../tenancyMode";
+import { makeFakeDb } from "../../test/helpers/fakeDb";
+import { memberApiKeysFor } from "../llm/memberKeys";
 
 function profilePreferenceDb() {
   const from = vi.fn((table: string) => {
@@ -36,41 +39,36 @@ describe("organisation provider credentials", () => {
   beforeEach(() => {
     secrets.values.clear();
     allowlist.value = null;
+    allowlist.memberKeyModels = null;
+    allowlist.policies = {};
   });
 
   describe("administrator-entered model names in organisation settings", () => {
     beforeEach(() => {
-      secrets.values.set("tokenjuice-api-key", "org-key");
-      secrets.values.set("tokenjuice-base-url", "https://tj.example.test/v1");
-      secrets.values.set("tokenjuice-models", "juice-large, juice-small");
       secrets.values.set("meta-api-key", "org-key");
       secrets.values.set("meta-models", "muse-spark-1.1, muse-private");
     });
 
     it("shows every name when the tenant has no allowlist", async () => {
       const { settings } = await getApiKeyStatusFor(orgKeyOwner("org-1"), {} as never);
-      expect(settings.tokenjuice?.models).toEqual(["juice-large", "juice-small"]);
       expect(settings.meta?.models).toEqual(["muse-spark-1.1", "muse-private"]);
     });
 
     it("hides names outside a restricted tenant's allowlist", async () => {
-      allowlist.value = ["tokenjuice/juice-small", "meta/muse-spark-1.1", "juice-large", "gpt-6.1-sol"];
+      allowlist.value = ["meta/muse-spark-1.1", "muse-private", "gpt-6.1-sol"];
 
       const status = await getApiKeyStatusFor(orgKeyOwner("org-1"), {} as never);
 
-      expect(status.settings.tokenjuice?.models).toEqual(["juice-small"]);
       expect(status.settings.meta?.models).toEqual(["muse-spark-1.1"]);
       expect(JSON.stringify(status)).not.toContain("muse-private");
-      expect(JSON.stringify(status)).not.toContain("juice-large");
     });
 
     it("shows no names under an empty allowlist, and leaves an unconfigured provider empty", async () => {
       allowlist.value = [];
+      expect((await getApiKeyStatusFor(orgKeyOwner("org-1"), {} as never)).settings.meta?.models).toEqual([]);
+
       secrets.values.delete("meta-api-key");
-
       const { settings } = await getApiKeyStatusFor(orgKeyOwner("org-1"), {} as never);
-
-      expect(settings.tokenjuice?.models).toEqual([]);
       expect(settings.meta ?? null).toBeNull();
     });
   });
@@ -109,20 +107,18 @@ describe("organisation provider credentials", () => {
 
   it("reports an administrator-entered provider only when complete, and never its values", async () => {
     const db = profilePreferenceDb();
-    secrets.values.set("tokenjuice-api-key", "secret-tokenjuice-value");
-    secrets.values.set("tokenjuice-models", "juice-large");
     secrets.values.set("meta-api-key", "secret-meta-value");
+    secrets.values.set("meta-base-url", "https://meta-proxy.example.test/v1");
     const partial = await getUserApiKeyStatus("entra|tenant|user", db as never);
-    expect(partial).toMatchObject({ tokenjuice: false, meta: false });
-    expect(partial.sources).toMatchObject({ tokenjuice: null, meta: null });
+    expect(partial).toMatchObject({ meta: false });
+    expect(partial.sources).toMatchObject({ meta: null });
 
-    secrets.values.set("tokenjuice-base-url", "https://tj.example.test/v1");
     secrets.values.set("meta-models", "muse-spark-1.1");
     const status = await getUserApiKeyStatus("entra|tenant|user", db as never);
-    expect(status).toMatchObject({ tokenjuice: true, meta: true });
-    expect(status.sources).toMatchObject({ tokenjuice: "env", meta: "env" });
+    expect(status).toMatchObject({ meta: true });
+    expect(status.sources).toMatchObject({ meta: "env" });
     const wire = JSON.stringify(status);
-    for (const value of ["secret-tokenjuice-value", "secret-meta-value", "tj.example.test", "juice-large", "muse-spark"])
+    for (const value of ["secret-meta-value", "meta-proxy.example.test", "muse-spark"])
       expect(wire).not.toContain(value);
   });
 
@@ -135,7 +131,7 @@ describe("organisation provider credentials", () => {
     expect(db.from).not.toHaveBeenCalled();
   });
 
-  it("pooled: refuses a member key for a provider with no listed model, writing nothing", async () => {
+  it("pooled: previous model lists do not opt the provider into personal keys", async () => {
     allowlist.memberKeyModels = ["claude-sonnet-4-5"];
     freezeTenancyMode("pooled");
     try {
@@ -143,11 +139,44 @@ describe("organisation provider credentials", () => {
       const result = await saveApiKey(db as never, {
         userId: "entra|tenant|user", provider: "openai", apiKey: "personal-secret",
       });
-      expect(result).toEqual({ ok: false, kind: "member_key_not_enabled" });
+      expect(result).toEqual({ ok: false, kind: "env_configured" });
       expect(db.from).not.toHaveBeenCalled();
     } finally {
       resetFrozenTenancyModeForTests();
       allowlist.memberKeyModels = null;
     }
+  });
+
+  it.each(["listed", "any"] as const)("single tenant: stores a key for %s mode without returning the secret", async (mode) => {
+    allowlist.policies = { openai: mode };
+    vi.stubEnv("USER_API_KEYS_ENCRYPTION_KEY", "b".repeat(64));
+    const { db, calls } = makeFakeDb(({ table, op }) => {
+      if (table === "user_profiles") return { data: { provider_enabled: {} } };
+      if (table === "user_api_keys" && op === "select") return { data: [{ provider: "openai" }] };
+      return { data: null };
+    });
+    try {
+      const secret = "private-user-credential";
+      const result = await saveApiKey(db as never, { userId: "member-1", provider: "openai", apiKey: secret });
+      expect(result).toMatchObject({ ok: true, status: { pooledKeys: { openai: { memberKeyPolicy: mode, memberKeySet: true } } } });
+      expect(calls.find(({ op }) => op === "upsert")?.payload).toMatchObject({ provider: "openai", encrypted_key: expect.any(String) });
+      expect(JSON.stringify(calls)).not.toContain(secret);
+      expect(JSON.stringify(result)).not.toContain(secret);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("checks the current policy when deciding whether to use the member key", async () => {
+    const keys = { memberKeys: { openai: "personal-key" }, memberModelSelections: { openai: ["gpt-6-luna", "gpt-6-astra"] } };
+    allowlist.memberKeyModels = ["gpt-6-luna"];
+    allowlist.policies = { openai: "listed" };
+    expect(await memberApiKeysFor("gpt-6-luna", keys)).toMatchObject({ openai: "personal-key" });
+    expect(await memberApiKeysFor("gpt-6-astra", keys)).toBeUndefined();
+    allowlist.policies.openai = "any";
+    expect(await memberApiKeysFor("gpt-6-astra", keys)).toMatchObject({ openai: "personal-key" });
+    expect(await memberApiKeysFor("openai/never-selected", keys)).toBeUndefined();
+    allowlist.policies.openai = "off";
+    expect(await memberApiKeysFor("gpt-6-luna", keys)).toBeUndefined();
+    await expect(memberApiKeysFor("gpt-6-luna", keys, { failOnPolicyChange: true }))
+      .rejects.toThrow("Your organisation changed which models you can use with your key.");
   });
 });

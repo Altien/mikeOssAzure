@@ -29,12 +29,11 @@ const PROVIDER_SECRETS = new Set([
     // fall back to the platform's credentials for them either.
     "aws-bearer-token-bedrock", "bedrock-aws-region", "azure-foundry-api-key",
     "azure-foundry-endpoint", "google-vertex-credentials-json", "google-vertex-location",
-    "custom-api-key", "custom-base-url", "xai-api-key",
+    "custom-api-key", "custom-base-url", "xai-api-key", "zai-api-key", "cohere-api-key",
     // Main's web-search backends (webSearch/credentials.ts).
     "brave-search-api-key", "tavily-api-key", "deepseek-search-api-key",
     // Administrator-entered providers (llm/managedProviders.ts): a BYO tenant
     // must not reach the platform's key, address or model list either.
-    "tokenjuice-api-key", "tokenjuice-base-url", "tokenjuice-models",
     "meta-api-key", "meta-base-url", "meta-models",
 ]);
 

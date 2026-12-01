@@ -66,6 +66,7 @@ import {
   getEffectiveRouterModels,
   isRouterModelSelected,
   resolveRequestedModel,
+  ROUTER_SLUGS,
 } from "../../lib/routerModels";
 import {
   completeText,
@@ -76,6 +77,7 @@ import {
 } from "../../lib/llm";
 import {
   builtInModelIds,
+  catalogAppModelId,
   LEGACY_MODEL_IDS,
   providerForModel,
 } from "../../lib/llm/models";
@@ -445,8 +447,10 @@ const PROVIDER_DISPLAY_NAMES: Record<Provider, string> = {
   "azure-foundry": "Azure AI Foundry",
   vertex: "Google Vertex AI",
   xai: "xAI",
+  zai: "Z.ai",
+  deepseek: "DeepSeek",
+  cohere: "Cohere",
   custom: "OpenAI-compatible endpoint",
-  tokenjuice: "TokenJuice",
   meta: "Meta (Muse)",
   "openai-compatible": "Configured endpoint",
   azureOpenai: "Azure OpenAI",
@@ -551,7 +555,7 @@ async function availablePlaybookModels(
       ...profileModelIds,
       ...configured.filter((model) => model.available).map((model) => model.id),
       ...managedModels.map((model) => model.id),
-      ...Object.values(routerModels).flat(),
+      ...ROUTER_SLUGS.flatMap((router) => (routerModels[router] ?? []).map((id) => catalogAppModelId(router, id))),
       ...(apiKeys.azureOpenai?.deployment ? [`aoai:${apiKeys.azureOpenai.deployment}`] : []),
     ]),
   ];

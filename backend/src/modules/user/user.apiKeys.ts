@@ -13,7 +13,6 @@ import {
     type ApiKeyStatus,
     type SaveApiKeyResult,
 } from "../../lib/providerCredentials/index";
-import { getTenancyMode } from "../../lib/tenancyMode";
 
 export function getApiKeyStatus(db: Db, userId: string) {
     return getUserApiKeyStatus(userId, db);
@@ -23,24 +22,12 @@ export async function saveApiKey(
     db: Db,
     params: { userId: string; provider: ApiKeyProvider; apiKey: string | null; settings?: unknown },
 ): Promise<SaveApiKeyResult> {
-    // Upstream divergence (sync-log: 877f4598): upstream delegates to the
-    // owner-aware saveApiKeyForOwner; Dev keeps its pooled-tenancy member-key
-    // path here because the owner-aware save is a managed-credential refusal.
-    // Upstream divergence (sync-log: 1da19c20): endpoint/key re-entry applies only
-    // to personal credential writes, which remain refused in Dev.
-    // Upstream divergence (sync-log: 9c5ffa31): cloud key/settings edits
-    // remain an organisation operation; personal keys cannot shadow Key Vault.
-    // The organisation owns provider credentials. Older clients receive an
-    // explicit refusal rather than creating a shadow per-user key.
-    // Pooled tenants: a member may keep their own key for the models the
-    // tenant's administrators list (tenant_settings.member_key_models).
-    if (await getTenancyMode() !== "pooled") return { ok: false, kind: "env_configured" };
     const apiKey = params.apiKey?.trim();
     try {
+        if (!(await memberKeyAllowed(params.provider))) return { ok: false, kind: "env_configured" };
         if (!apiKey) {
             await deleteUserApiKey(params.userId, params.provider, db);
         } else {
-            if (!(await memberKeyAllowed(params.provider))) return { ok: false, kind: "member_key_not_enabled" };
             await setUserApiKey(params.userId, params.provider, apiKey, db);
         }
         return { ok: true, status: await getUserApiKeyStatus(params.userId, db) };

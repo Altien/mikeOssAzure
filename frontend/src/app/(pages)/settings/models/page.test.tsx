@@ -24,6 +24,8 @@ vi.mock("@/app/contexts/UserProfileContext", () => ({
             memoryCuratorModel: "gpt-5.4-mini",
             subagentModel: null,
             subagentReasoning: null,
+            geminiModels: ["gemini-3.5-flash-lite", "gemini-3.8-flash"],
+            openaiModels: ["gpt-6-luna", "gpt-6.1-sol"],
             openRouterModels: [],
             vercelModels: [],
             openCodeGoModels: [],

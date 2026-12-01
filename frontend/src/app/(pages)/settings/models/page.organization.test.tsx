@@ -52,7 +52,7 @@ vi.mock("@/app/hooks/useModelApiKeys", () => ({
     }),
 }));
 vi.mock("@/app/hooks/useModelRouterSelections", () => ({
-    useModelRouterSelections: () => ({}),
+    useModelRouterSelections: () => ({ openai: ["gpt-6-luna", "gpt-6.1-sol"] }),
 }));
 vi.mock("@/app/hooks/useOllamaModels", () => ({ useOllamaModels: () => [] }));
 vi.mock("@/app/hooks/useConfiguredModels", () => ({

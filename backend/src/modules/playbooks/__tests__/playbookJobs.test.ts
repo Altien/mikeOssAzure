@@ -16,6 +16,10 @@ vi.mock("../../../lib/llm", async (original) => ({
   completeText,
 }));
 vi.mock("../../../lib/providerCredentials/index", () => ({ getUserApiKeys }));
+vi.mock("../../../lib/routerModels", async (original) => ({
+  ...(await original<typeof import("../../../lib/routerModels")>()),
+  resolveRequestedModel: vi.fn(async (model: string) => model),
+}));
 vi.mock("../../../lib/audit", () => ({ recordAudit }));
 vi.mock("../../../lib/storage", async (original) => ({
   ...(await original<typeof import("../../../lib/storage")>()),

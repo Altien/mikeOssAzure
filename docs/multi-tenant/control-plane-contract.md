@@ -35,6 +35,7 @@ existing platform `service_role`. Ordinary request roles cannot execute them.
 | `cp_set_storage_location(p_tenant_id, p_account, p_container)` | Sets a validated Azure account/container pair. Both null restores install storage fallback. Existing storage registry caching is five minutes; this function does not move bytes. |
 | `cp_set_entitlements(p_tenant_id, p_entitlements jsonb)` | Applies the entitlement object below, without resetting usage or outstanding credit holds. |
 | `cp_set_secret_refs(p_tenant_id, p_refs jsonb)` | Replaces the entire canonical-name to Key Vault secret-name map. Values must name this tenant's secrets with the `tenant-<tenant_id>-` prefix. Credential values are rejected. Empty object removes references. |
+| `cp_request_model_refresh(p_tenant_id text)` | Queues an immediate catalogue read for an active tenant, including when a key is rotated under the same secret name. The worker picks up the request and publishes the completed snapshot. |
 | `cp_set_group_policies(p_tenant_id, p_policies jsonb)` | Replaces group policies with an array of `{groupObjectId: UUID string, role: TenantAdmin or Member}`. Empty array clears policies. Revokes the sessions of directory-link members only (since migration 0204); named members stay signed in, because roles are resolved from the current policies on every request. A TenantAdmin row also elevates a named Microsoft member (role Member) who is in that group to TenantAdmin, whatever the enterprise role source; it never demotes, and a Member row does nothing for a named member. External ID and local members are unaffected. |
 | `cp_set_enterprise_role_source(p_tenant_id, p_source)` | Explicitly selects app_roles or groups. Mike.Admin/Mike.User app roles remain authoritative; groups are an explicitly configured fallback. Revokes observed member sessions. |
 | `cp_add_member(p_tenant_id, p_user_id, p_role default 'Member')` | Adds an identity as TenantAdmin or Member. Duplicate identities fail instead of silently moving. |
@@ -63,7 +64,8 @@ their existing value. Arrays and maps replace their corresponding value.
 | keyMode | platform, byo or hybrid (below) |
 | tier | Optional credential-tier identifier, or null to inherit |
 | modelAllowlist | Array of exact application model IDs; null inherits policy, empty array permits no models |
-| memberKeyModels | Array of exact application model IDs (the same form as modelAllowlist) for which a member may use their own provider key; null or empty array permits none |
+| memberKeyModels | Array of exact application model IDs that a member may use with their own key in listed mode. Null and empty arrays permit none in this mode. |
+| memberKeyPolicies | Map from eligible provider IDs to off, listed or any. An omitted provider defaults to off. Sending a map replaces the previous map. |
 | enabledConnectors | Array of connector names, or null to inherit |
 | featureFlags | Object containing boolean values |
 | config | Non-secret configuration map accepted by the tenant-settings validator; endpoints/scopes only |
@@ -81,6 +83,7 @@ are rejected. PostgreSQL performs all decimal arithmetic. For example:
   "featureFlags": { "exampleFeature": true },
   "modelAllowlist": null,
   "memberKeyModels": ["claude-sonnet-5-5", "openrouter/openai/gpt-6-luna"],
+  "memberKeyPolicies": { "claude": "listed", "openrouter": "listed", "openai": "any" },
   "budget": null
 }
 ```
@@ -91,12 +94,13 @@ Provider keys are named in `cp_set_secret_refs` by canonical secret name; each
 value is a Key Vault secret named `tenant-<tenant_id>-<anything>`. The canonical
 names per provider are `anthropic-api-key` (Claude), `openai-api-key`,
 `gemini-api-key`, `mistral-api-key`, `moonshot-api-key` (Kimi), `xai-api-key`,
-`openrouter-api-key`, `ai-gateway-api-key` (Vercel), `opencode-api-key`;
+`openrouter-api-key`, `ai-gateway-api-key` (Vercel), `opencode-api-key`,
+`zai-api-key`, `deepseek-search-api-key` (DeepSeek chat and search), and `cohere-api-key`.
 endpoint providers take all of theirs: `azure-openai-api-key` and
 `azure-openai-endpoint`, `azure-foundry-api-key` and `azure-foundry-endpoint`,
 `aws-bearer-token-bedrock` and `bedrock-aws-region`,
 `google-vertex-credentials-json` and `google-vertex-location`, `custom-api-key`
-and `custom-base-url`, and `tokenjuice-` / `meta-` `api-key`, `base-url`, `models`.
+and `custom-base-url`, and `meta-api-key`, `meta-base-url`, `meta-models`.
 
 | keyMode | A provider with a reference | A provider without one |
 | --- | --- | --- |
@@ -107,17 +111,19 @@ and `custom-base-url`, and `tokenjuice-` / `meta-` `api-key`, `base-url`, `model
 In hybrid, referencing any one of a provider's names makes the whole provider the
 tenant's: its unreferenced names resolve to nothing rather than to the platform's.
 
-For a model listed in `memberKeyModels` whose provider takes a single API key
-(Claude, OpenAI, Gemini, Mistral, Kimi, xAI, OpenRouter, Vercel, OpenCode Go), a
-member may save their own key in Settings; a call to that model then uses it.
-Every other model, and a listed model when the member has saved no key, resolves
-as the key mode says. Member keys are stored encrypted in the stamp database
-under the stamp's `user-api-keys-encryption-key` Key Vault secret.
+Company Admin may enable member keys per provider for Claude, OpenAI, Gemini,
+Mistral, Kimi, xAI, OpenRouter, Vercel, OpenCode Go, Z.ai, DeepSeek and Cohere.
+In `listed` mode the member may use their own key only with models in
+`memberKeyModels`. In `any` mode the member may use models available to their
+key. In `off` mode Mike uses the shared credentials as described above.
+Member keys are encrypted in the stamp database under the stamp's
+`user-api-keys-encryption-key` Key Vault secret.
+Members choose models from a catalogue read with their own key. The control
+plane views contain only catalogue metadata from shared keys.
 
-`cp_models` (below) lists the built-in model IDs this deployment accepts in
-`memberKeyModels`. OpenRouter, Vercel and xAI models have no built-in list:
-their IDs are `openrouter/<vendor>/<model>`, `vercel/<vendor>/<model>` and
-`xai/<model>`, named from the provider's own catalogue, and are not in the view.
+`cp_tenant_models` lists model IDs for a tenant's member-key picker. The
+Company Admin worker copies the snapshot for each account on its stamp, falling
+back to the stamp's `cp_models` catalogue until it has a tenant snapshot.
 
 Budget policy updates never clear counters or reservations. A missing budget
 refuses pooled platform-paid calls; BYO continues without platform credits. A
@@ -156,11 +162,17 @@ Errors: 22023 invalid actor, 23503 unknown report or out-of-scope document,
 | cp_storage_locations | tenant_id, display_name, status, region, stamp, storage_account, storage_container, purged_at |
 | cp_user_counts | tenant_id, users, admins (observed membership counts) |
 | cp_models | model_id, provider, label: the built-in models whose provider takes a member key, in Mike's catalogue order. Not tenant data; the same for every tenant. |
+| cp_tenant_models | tenant_id, provider, model_id, label, read_at: the latest model catalogue snapshot per tenant, read with the shared tenant or operator key. |
 
 `cp_models` is replaced by the deployment migration job on every deploy, so it
 matches the running image. `model_id` is the exact application model ID to put
 in `memberKeyModels`; `provider` is Mike's provider ID (claude, gemini, openai,
 mistral, kimi, opencode-go); `label` is currently the model ID.
+
+The worker refreshes `cp_tenant_models` at most once a day by default. Saving a
+shared key or requesting a refresh also queues a read. Provider failures use the
+fixed catalogue where available. Model IDs already in the built-in catalogue
+keep their existing form. Other IDs are prefixed with the provider ID.
 
 The views use the platform owner's rights for cross-tenant reporting, with fixed
 projections. Audit detail, actor IDs, email, titles, prompts, document/chat IDs,

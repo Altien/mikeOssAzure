@@ -94,6 +94,7 @@ function emptyApiKeys() {
 function mockProfile(apiKeysDegraded: boolean) {
     vi.mocked(useUserProfile).mockReturnValue({
         profile: {
+            openaiModels: ["gpt-6-luna"],
             openRouterModels: [],
             vercelModels: [],
             openCodeGoModels: [],

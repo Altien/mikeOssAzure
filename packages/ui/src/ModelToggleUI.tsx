@@ -136,6 +136,8 @@ export function nearestReasoningLevelForModel(
 }
 
 export const MODEL_TOGGLE_GROUPS: readonly ModelToggleGroup[] = [
+  // Dev divergence: the administrator-entered Meta group (backend managedProviders.ts) leads the picker.
+  "Meta (Muse)",
   "Anthropic",
   "Google",
   "OpenAI",

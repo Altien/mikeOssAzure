@@ -323,48 +323,6 @@ const items: ManifestItem[] = [
         },
     },
     {
-        // Dev divergence (llm/managedProviders.ts): nothing about this provider
-        // is published, so its address and model names are entered here.
-        id: "ai-tokenjuice-key",
-        label: "TokenJuice",
-        section: "AI providers",
-        required: false,
-        check: () => checkManagedProvider("tokenjuice"),
-        fixedBy: {
-            type: "in-app-form",
-            submitTo: "kv",
-            fields: [
-                {
-                    name: "tokenjuice-api-key",
-                    label: "TokenJuice API key",
-                    type: "password",
-                    required: true,
-                    helpText: "Organisation-wide TokenJuice key shared by this Mike installation.",
-                },
-                {
-                    name: "tokenjuice-base-url",
-                    label: "TokenJuice base URL",
-                    type: "url",
-                    placeholder: "https://…/v1",
-                    required: true,
-                    pattern: MANAGED_BASE_URL_PATTERN,
-                    valid: validBaseUrl,
-                    helpText: "The address of TokenJuice's OpenAI-compatible API, up to and including its version path, as TokenJuice gives it to you.",
-                },
-                {
-                    name: "tokenjuice-models",
-                    label: "TokenJuice model names",
-                    type: "text",
-                    placeholder: "model-a, model-b",
-                    required: true,
-                    pattern: MANAGED_MODELS_PATTERN,
-                    valid: isValidManagedModelList,
-                    helpText: "Comma-separated, exactly as TokenJuice names them. These are the models everyone in this installation can pick.",
-                },
-            ],
-        },
-    },
-    {
         // Dev divergence (llm/managedProviders.ts, where the default URL's
         // second-hand source is recorded): Meta's Model API, Muse Spark family.
         id: "ai-meta-key",

@@ -118,6 +118,11 @@ export function isModelAllowedByTenant(
  * Kept in sync with backend/src/lib/routerModels.ts ROUTER_SLUGS.
  */
 export const ROUTER_SLUGS = [
+  "claude",
+  "openai",
+  "gemini",
+  "mistral",
+  "kimi",
   "openrouter",
   "vercel",
   "opencode-go",
@@ -126,6 +131,9 @@ export const ROUTER_SLUGS = [
   "azure-foundry",
   "vertex",
   "xai",
+  "zai",
+  "deepseek",
+  "cohere",
   "custom",
 ] as const;
 export type RouterSlug = (typeof ROUTER_SLUGS)[number];
@@ -136,6 +144,11 @@ export function isRouterSlug(value: string): value is RouterSlug {
 
 /** The profile field (GET/PATCH /user/profile) holding each router's Model Selections. */
 export const ROUTER_PROFILE_FIELDS = {
+  claude: "claudeModels",
+  openai: "openaiModels",
+  gemini: "geminiModels",
+  mistral: "mistralModels",
+  kimi: "kimiModels",
   openrouter: "openRouterModels",
   vercel: "vercelModels",
   "opencode-go": "openCodeGoModels",
@@ -144,6 +157,9 @@ export const ROUTER_PROFILE_FIELDS = {
   "azure-foundry": "azureFoundryModels",
   vertex: "vertexModels",
   xai: "xaiModels",
+  zai: "zaiModels",
+  deepseek: "deepseekModels",
+  cohere: "cohereModels",
   custom: "customModels",
 } as const satisfies Record<RouterSlug, string>;
 export type RouterProfileField =
@@ -184,7 +200,10 @@ export function routerProfileLists(
 export function routerForModelId(modelId: string): RouterSlug | null {
   // "azure-foundry/" does not start with "azure/": the trailing slash keeps
   // the slugs from shadowing each other.
-  return ROUTER_SLUGS.find((slug) => modelId.startsWith(`${slug}/`)) ?? null;
+  const router = ROUTER_SLUGS.find((slug) => modelId.startsWith(`${slug}/`));
+  if (router) return router;
+  const fixed = SETTINGS_MODELS.find((model) => model.id === canonicalModelId(modelId));
+  return fixed ? modelGroupToProvider(fixed.group) as RouterSlug : null;
 }
 
 /**
@@ -196,8 +215,9 @@ export function isRouterModelSelected(
   selections: RouterSelections,
 ): boolean {
   const router = routerForModelId(modelId);
+  const prefix = `${router}/`;
   return (
-    !router || selections[router]?.includes(modelId.slice(router.length + 1))
+    !router || selections[router]?.includes(modelId.startsWith(prefix) ? modelId.slice(prefix.length) : canonicalModelId(modelId))
   );
 }
 
@@ -231,7 +251,7 @@ const MODEL_NAME_ACRONYMS: Record<string, string> = {
 export function modelDisplayName(modelId: string): string {
   const normalized = modelId
     .replace(
-      /^(?:openrouter|vercel|opencode-go|bedrock|azure-foundry|azure|vertex|xai|custom|ollama)\//,
+      /^(?:claude|openai|gemini|mistral|kimi|openrouter|vercel|opencode-go|bedrock|azure-foundry|azure|vertex|xai|zai|deepseek|cohere|custom|ollama)\//,
       "",
     )
     .split("/")
@@ -382,6 +402,11 @@ const ROUTER_OPTIONS: Record<
     group?: string;
   }
 > = {
+  claude: { source: "Direct", group: "Anthropic" },
+  openai: { source: "Direct", group: "OpenAI" },
+  gemini: { source: "Direct", group: "Google" },
+  mistral: { source: "Direct", group: "Mistral AI" },
+  kimi: { source: "Direct", group: "Kimi" },
   openrouter: { source: "OpenRouter" },
   vercel: { source: "Vercel" },
   "opencode-go": { source: "OpenCode" },
@@ -390,6 +415,9 @@ const ROUTER_OPTIONS: Record<
   "azure-foundry": { source: "Foundry", catalogModel: withoutExplicitProtocol },
   vertex: { source: "Vertex", catalogModel: vertexCatalogModel },
   xai: { source: "xAI", group: "xAI" },
+  zai: { source: "Z.ai", group: "Zhipu AI" },
+  deepseek: { source: "DeepSeek", group: "DeepSeek" },
+  cohere: { source: "Cohere", group: "Cohere" },
   custom: { source: "Custom" },
 };
 
@@ -407,6 +435,10 @@ export function routerModelOptions(
   const { source, catalogModel = (model: string) => model, group } =
     ROUTER_OPTIONS[router];
   return models.map((model) => {
+    if (source === "Direct") {
+      const fixed = SETTINGS_MODELS.find((option) => option.id === model && option.group === group);
+      if (fixed) return fixed;
+    }
     const catalogId = catalogModel(model);
     return {
       id: `${router}/${model}`,
@@ -442,7 +474,6 @@ export type ModelProvider =
   | "azureOpenai"
   // Dev divergence: named by an administrator on /install. Their rows come
   // from GET /models/configured, not from this catalog or a router's list.
-  | "tokenjuice"
   | "meta";
 
 /** Key providers that serve chat models (CourtListener does not). */
@@ -450,7 +481,7 @@ const MODEL_KEY_PROVIDERS = [
   "claude",
   "gemini",
   "openai",
-  "mistral", "kimi", "azure_openai", "tokenjuice", "meta",
+  "mistral", "kimi", "azure_openai", "meta",
   ...ROUTER_SLUGS,
 ] as const;
 
@@ -489,7 +520,6 @@ export function modelGroupToProvider(group: ModelOption["group"]): ModelProvider
 export function getModelProvider(modelId: string, extraModels?: readonly ModelOption[]): ModelProvider | null {
   if (modelId.startsWith("aoai:")) return "azureOpenai";
   if (modelId.startsWith("ollama/")) return "ollama"; // dynamic, not in the static list
-  if (modelId.startsWith("tokenjuice/")) return "tokenjuice";
   if (modelId.startsWith("meta/")) return "meta";
   const router = routerForModelId(modelId);
   if (router) return router;
@@ -553,8 +583,10 @@ const PROVIDER_NAMES: Record<
   "azure-foundry": { name: "Azure AI Foundry" },
   vertex: { name: "Google Vertex AI" },
   xai: { name: "xAI" },
+  zai: { name: "Z.ai" },
+  deepseek: { name: "DeepSeek" },
+  cohere: { name: "Cohere" },
   custom: { name: "OpenAI-compatible endpoint" },
-  tokenjuice: { name: "TokenJuice" },
   meta: { name: "Meta (Muse)" },
   ollama: { name: "Local", product: "Ollama" },
 };
@@ -684,6 +716,9 @@ export const azureModelOptions = (models: string[]) => routerModelOptions("azure
 export const azureFoundryModelOptions = (models: string[]) => routerModelOptions("azure-foundry", models);
 export const vertexModelOptions = (models: string[]) => routerModelOptions("vertex", models);
 export const xaiModelOptions = (models: string[]) => routerModelOptions("xai", models);
+export const zaiModelOptions = (models: string[]) => routerModelOptions("zai", models);
+export const deepseekModelOptions = (models: string[]) => routerModelOptions("deepseek", models);
+export const cohereModelOptions = (models: string[]) => routerModelOptions("cohere", models);
 export const customModelOptions = (models: string[]) => routerModelOptions("custom", models);
 
 /** Deployment declarations override any static or router entry with the same id. */

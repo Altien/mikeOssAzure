@@ -1,5 +1,5 @@
 {
-  "accountModelProviders": ["bedrock", "azure", "azure-foundry", "vertex", "xai", "custom"],
+  "accountModelProviders": ["claude", "openai", "gemini", "mistral", "kimi", "bedrock", "azure", "azure-foundry", "vertex", "xai", "zai", "deepseek", "cohere", "custom"],
   "accountModelIds": [
     {"id": "anthropic:prod-sonnet", "providers": ["vertex", "azure-foundry"], "valid": true, "why": "explicit protocol with a deployment name"},
     {"id": "openai:meta/llama-4", "providers": ["vertex"], "valid": true, "why": "explicit OpenAI protocol with a publisher/model id"},

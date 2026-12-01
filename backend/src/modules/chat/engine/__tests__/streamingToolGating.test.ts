@@ -303,7 +303,11 @@ it("assembles the person's connectors for the organization a conversation is in"
   vi.mocked(buildUserMcpTools).mockResolvedValueOnce([
     { type: "function", function: { name: "mcp_firm_search", description: "", parameters: { type: "object", properties: {} } } },
   ]);
-  const fake = scriptedDb([{ table: "organizations", data: { kind: "team" } }]);
+  const fake = scriptedDb([
+    { table: "organizations", data: { kind: "team" } },
+    { table: "org_members", data: { org_id: "firm" } },
+    { table: "org_router_models", data: [{ router: "gemini", model_id: "gemini-3.8-flash" }] },
+  ]);
   await runLLMStream({ ...baseParams(), db: fake.db, orgId: "firm", includeGoogleConnectors: true });
   const owner = { userId: baseParams().userId, orgId: "firm" };
   expect(buildUserMcpTools).toHaveBeenCalledWith(owner, fake.db);

@@ -36,12 +36,29 @@ describe("cross-surface chat selection", () => {
   );
 
   it("resolves against the keys of the chat's organization", async () => {
-    await resolveUserChatSelection(db, {
+    const orgDb = {
+      from: (table: string) => {
+        const query = {
+          select: () => query,
+          is: () => query,
+          eq: () => query,
+          order: () => query,
+          maybeSingle: () => Promise.resolve({ data: { org_id: "org-1" }, error: null }),
+          then: (resolve: (result: unknown) => unknown) => Promise.resolve({
+            data: table === "org_router_models" ? [{ router: "claude", model_id: "claude-fable-5-1" }] : [],
+            error: null,
+          }).then(resolve),
+        };
+        return query;
+      },
+    } as unknown as Db;
+    const resolution = await resolveUserChatSelection(orgDb, {
       userId: "actor",
       chatModel: "claude-fable-5-1",
       orgId: "org-1",
     });
-    expect(settings).toHaveBeenCalledExactlyOnceWith("actor", db, {
+    expect(resolution).toMatchObject({ ok: true, selectedModel: "claude-fable-5-1" });
+    expect(settings).toHaveBeenCalledExactlyOnceWith("actor", orgDb, {
       orgId: "org-1",
     });
   });

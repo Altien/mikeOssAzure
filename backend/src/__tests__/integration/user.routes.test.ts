@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.hoisted(() => { process.env.RATE_LIMIT_DATA_DELETE_MAX = "1000"; });
 import request from "supertest";
 import { AppError } from "../../lib/appError";
+import { runWithTenant } from "../../lib/tenantContext";
 
 // Every unexpected 5xx these routes answer is ONE Sentry event, reported by
 // sendInternalError with the route's identity: asserted by kind and cause.
@@ -92,7 +93,16 @@ let supabaseState: {
 
 function resetSupabaseState() {
     supabaseState = {
-        tables: {},
+        tables: {
+            user_router_models: {
+                data: [
+                    { router: "gemini", model_id: "gemini-3.8-flash" },
+                    { router: "openai", model_id: "gpt-6-luna" },
+                    { router: "openai", model_id: "gpt-6-astra" },
+                ],
+                error: null,
+            },
+        },
         updates: {},
         inserts: {},
         selects: {},
@@ -141,6 +151,11 @@ function makeQuery(table: string) {
         "contains",
     ];
     for (const m of chain) q[m] = vi.fn(() => q);
+    let modelRouter: unknown;
+    q.eq = vi.fn((column: string, value: unknown) => {
+        if (column === "router") modelRouter = value;
+        return q;
+    });
     let missing: string | null = null;
     q.select = vi.fn((columns?: unknown) => {
         if (typeof columns === "string") {
@@ -181,11 +196,14 @@ function makeQuery(table: string) {
     q.then = (
         resolve: (v: unknown) => unknown,
         reject?: (e: unknown) => unknown,
-    ) =>
-        Promise.resolve(missingColumnResult() ?? resultForTable(table)).then(
-            resolve,
-            reject,
-        );
+    ) => {
+        const result = missingColumnResult() ?? resultForTable(table);
+        if (table === "user_router_models" && modelRouter && Array.isArray(result.data)) {
+            return Promise.resolve({ ...result, data: result.data.filter((row) =>
+                row.router === undefined || row.router === modelRouter) }).then(resolve, reject);
+        }
+        return Promise.resolve(result).then(resolve, reject);
+    };
     return q;
 }
 
@@ -230,7 +248,11 @@ vi.mock("../../middleware/auth", () => ({
         res.locals.userId = "u1";
         res.locals.userEmail = "u1@test.local";
         res.locals.token = "test-token";
-        next();
+        if (supabaseState.tables.tenant_settings) {
+            runWithTenant({ tenantId: "member-key-test", userId: "u1" }, next);
+        } else {
+            next();
+        }
     },
     requireMfaIfEnrolled: (req: unknown, res: unknown, next: () => void) =>
         requireMfaIfEnrolled(req, res, next),
@@ -240,9 +262,10 @@ vi.mock("../../middleware/auth", () => ({
 // (which encrypts) and never echo plaintext — getUserApiKeyStatus returns
 // presence-only booleans. getUserApiKeys must be exported too — lib/userSettings
 // imports it at module load.
-vi.mock("../../lib/providerCredentials/store", () => ({
+vi.mock("../../lib/providerCredentials/store", async (original) => ({
+    ...(await original<typeof import("../../lib/providerCredentials/store")>()),
     getUserApiKeyStatus: (...args: unknown[]) => getUserApiKeyStatus(...args),
-    saveUserApiKey: (...args: unknown[]) => saveUserApiKey(...args),
+    setUserApiKey: (...args: unknown[]) => saveUserApiKey(...args),
     hasEnvApiKey: (...args: unknown[]) => hasEnvApiKey(...args),
     normalizeApiKeyProvider: (...args: unknown[]) =>
         normalizeApiKeyProvider(...args),
@@ -352,7 +375,7 @@ describe("user.routes", () => {
         saveUserApiKey.mockResolvedValue(undefined);
         hasEnvApiKey.mockReturnValue(false);
         normalizeApiKeyProvider.mockImplementation((v: string) =>
-            ["claude", "openai", "gemini", "mistral", "openrouter", "vercel", "tokenjuice", "meta"].includes(v)
+            ["claude", "openai", "gemini", "mistral", "openrouter", "vercel", "meta"].includes(v)
                 ? v
                 : null,
         );
@@ -998,11 +1021,8 @@ describe("user.routes", () => {
 
     // ── PUT /user/api-keys/:provider (crypto + MFA guard) ─────────────────
     describe("PUT /user/api-keys/:provider", () => {
-        // Dev drift: provider credentials are organisation-owned (Key Vault
-        // first, org fallback keys); Dev refuses every personal key write with
-        // 403 organisation_api_key_required and never reaches saveUserApiKey.
-        // The detail is provider-specific (names the Key Vault secret), so
-        // only its organisation framing is pinned.
+        // Providers whose member-key policy is off retain the same refusal.
+        // The detail still names the organisation's Key Vault secret.
         const ORG_KEY_REFUSAL = {
             code: "organisation_api_key_required",
             detail: expect.stringContaining("organisation"),
@@ -1020,8 +1040,23 @@ describe("user.routes", () => {
             expect(JSON.stringify(res.body)).not.toContain("sk-");
         });
 
+        it.each(["listed", "any"])("accepts an allowed member key under the %s policy", async (policy) => {
+            supabaseState.tables.tenant_settings = {
+                data: { member_key_policies: { claude: policy } },
+                error: null,
+            };
+
+            const res = await request(app)
+                .put("/api/user/api-keys/claude")
+                .set(...AUTH)
+                .send({ api_key: "test-member-claude-key" });
+
+            expect(res.status).toBe(200);
+            expect(saveUserApiKey).toHaveBeenCalledWith("u1", "claude", "test-member-claude-key", expect.anything());
+            expect(JSON.stringify(res.body)).not.toContain("test-member-claude-key");
+        });
+
         it.each([
-            ["tokenjuice", "tokenjuice-api-key"],
             ["meta", "meta-api-key"],
         ])("refuses a personal %s key and names the organisation secret", async (provider, secret) => {
             const res = await request(app)
@@ -1036,7 +1071,7 @@ describe("user.routes", () => {
             expect(saveUserApiKey).not.toHaveBeenCalled();
         });
 
-        it.each(["tokenjuice", "meta"])("keeps no personal on/off preference for %s", async (provider) => {
+        it.each(["meta"])("keeps no personal on/off preference for %s", async (provider) => {
             const res = await request(app)
                 .patch(`/api/user/api-keys/${provider}`)
                 .set(...AUTH)

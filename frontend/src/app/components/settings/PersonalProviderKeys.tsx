@@ -15,15 +15,18 @@ import { ToggleSwitchUI } from "@mike/ui";
 import { WarningPopup } from "@/app/components/popups/WarningPopup";
 import { SettingsHeading } from "@/app/components/settings/SettingsHeading";
 import { SettingsDescription } from "@/app/components/settings/SettingsText";
+import { RouterSettingsSection } from "@/app/components/settings/RouterSettingsSection";
 import { useUserProfile } from "@/app/contexts/UserProfileContext";
+import { useWorkspace } from "@/app/contexts/WorkspaceContext";
+import { isRouterSlug, routerSelections } from "@mike/client";
 import {
-    MikeApiError,
     saveApiKey,
+    saveMemberProviderModels,
     type ApiKeyProvider,
     type PooledKeys,
     type PooledKeyStatus,
 } from "@/app/lib/mikeApi";
-import { reportFault } from "@/app/lib/userFacingError";
+import { reportFault, userFacingApiError } from "@/app/lib/userFacingError";
 
 /**
  * Pooled mode: the organisation decides who supplies each provider's key. A
@@ -41,12 +44,16 @@ function PooledProviderCard({
     const [value, setValue] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [choosingModels, setChoosingModels] = useState(false);
+    const { profile } = useUserProfile();
     const models = status?.memberKeyModels ?? [];
-    const memberEnabled = models.length > 0;
+    const policy = status?.memberKeyPolicy ?? (models.length ? "listed" : "off");
+    const memberEnabled = policy !== "off";
     const modelList = models.join(", ");
     const lines = [
         status?.organisationKey ? "Provided by your organisation." : null,
-        memberEnabled ? `You may use your own key for: ${modelList}.` : null,
+        policy === "any" ? "You may use any model your key can access." : null,
+        policy === "listed" ? (modelList ? `You can use your own key with ${modelList}.` : "Your organisation has listed no models for this provider.") : null,
         !status?.organisationKey && !memberEnabled
             ? "Keys are managed by your organisation's administrators."
             : null,
@@ -60,11 +67,7 @@ function PooledProviderCard({
             setValue("");
             await onChanged();
         } catch (failure) {
-            const message =
-                failure instanceof MikeApiError
-                    ? failure.message
-                    : "The key could not be saved. Please try again.";
-            setError(message);
+            setError(userFacingApiError(failure, "The key could not be saved. Please try again."));
         } finally {
             setBusy(false);
         }
@@ -72,15 +75,16 @@ function PooledProviderCard({
 
     const keyLabel = `${field.name} API key`;
     const action = !memberEnabled ? null : status?.memberKeySet ? (
-        <PillButtonUI
-            tone="blue"
-            size="sm"
-            disabled={busy}
-            aria-label={`Remove your ${field.name} key`}
-            onClick={() => void save(null)}
-        >
-            Remove
-        </PillButtonUI>
+        <div className="flex gap-2">
+            {isRouterSlug(field.provider) && <PillButtonUI tone="white" size="sm" disabled={busy}
+                aria-expanded={choosingModels} onClick={() => setChoosingModels((open) => !open)}>
+                {choosingModels ? "Hide models" : "Choose models"}
+            </PillButtonUI>}
+            <PillButtonUI tone="blue" size="sm" disabled={busy} aria-label={`Remove your ${field.name} key`}
+                onClick={() => void save(null)}>
+                Remove
+            </PillButtonUI>
+        </div>
     ) : (
         <form
             className="flex items-center gap-2"
@@ -124,30 +128,49 @@ function PooledProviderCard({
                     {error}
                 </p>
             ) : null}
+            {memberEnabled && status?.memberKeySet && choosingModels && isRouterSlug(field.provider) &&
+                <RouterSettingsSection provider={field.provider} store={{
+                    configured: () => true,
+                    selections: routerSelections(profile),
+                    settings: undefined,
+                    memberKey: true,
+                    description: "Choose the models to use with your own key.",
+                    save: async (provider, selected) => {
+                        try { await saveMemberProviderModels(provider, selected); await onChanged(); return true; }
+                        catch { return false; }
+                    },
+                }} />}
         </div>
     );
 }
 
-function PooledProviders({ pooledKeys }: { pooledKeys: PooledKeys }) {
+function PooledProviders({ pooledKeys, memberOnly = false }: { pooledKeys: PooledKeys; memberOnly?: boolean }) {
     const { reloadProfile } = useUserProfile();
+    const { refreshOrgApiKeys } = useWorkspace();
+    const fields = MODEL_API_KEY_FIELDS.filter(({ provider }) =>
+        !memberOnly || pooledKeys[provider]?.memberKeyPolicy === "any" || pooledKeys[provider]?.memberKeyPolicy === "listed");
+    if (!fields.length) return null;
     return (
         <div className="@container space-y-8">
-            <SettingsDescription>
-                Your organisation decides who supplies each provider&apos;s key.
-                Your own key is used only for the models listed with it.
-            </SettingsDescription>
+            {memberOnly && <SettingsHeading>Personal model provider keys</SettingsHeading>}
             <div className="grid grid-cols-1 gap-3 @min-[40rem]:grid-cols-2">
-                {MODEL_API_KEY_FIELDS.map((field) => (
+                {fields.map((field) => (
                     <PooledProviderCard
                         key={field.provider}
                         field={field}
                         status={pooledKeys[field.provider]}
-                        onChanged={reloadProfile}
+                        onChanged={async () => { await reloadProfile(); await refreshOrgApiKeys?.(); }}
                     />
                 ))}
             </div>
         </div>
     );
+}
+
+export function MemberProviderKeys() {
+    const { profile } = useUserProfile();
+    if (!profile?.pooledKeys) return null;
+    return <PooledProviders pooledKeys={profile.pooledKeys} memberOnly />;
 }
 /**
  * A provider is listed as saved once the user has saved their own key for it. It

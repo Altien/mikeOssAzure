@@ -38,30 +38,30 @@ describe("/install administrator-entered provider rows", () => {
     });
 
     it("saves key, URL and model names to their Key Vault secrets", async () => {
-        const res = await save("ai-tokenjuice-key", {
-            "tokenjuice-api-key": "secret-value",
-            "tokenjuice-base-url": "https://tj.example.test/v1",
-            "tokenjuice-models": "juice-large, juice-small",
+        const res = await save("ai-meta-key", {
+            "meta-api-key": "secret-value",
+            "meta-base-url": "https://meta-proxy.example.test/v1",
+            "meta-models": "muse-large, muse-small",
         });
         expect(res.status).toBe(303);
         expect(setConfig.mock.calls).toEqual([
-            ["tokenjuice-api-key", "secret-value"],
-            ["tokenjuice-base-url", "https://tj.example.test/v1"],
-            ["tokenjuice-models", "juice-large, juice-small"],
+            ["meta-api-key", "secret-value"],
+            ["meta-base-url", "https://meta-proxy.example.test/v1"],
+            ["meta-models", "muse-large, muse-small"],
         ]);
     });
 
     it.each([
-        "ftp://tj.example.test/v1",
-        "https://user:pass@tj.example.test/v1",
-        "https://tj.example.test/v1?key=1",
-        "https://tj.example.test/v1#top",
+        "ftp://meta.example.test/v1",
+        "https://user:pass@meta.example.test/v1",
+        "https://meta.example.test/v1?key=1",
+        "https://meta.example.test/v1#top",
         "https://%zz/v1",
     ])("rejects the bad base URL %s and writes nothing", async (bad) => {
-        const res = await save("ai-tokenjuice-key", {
-            "tokenjuice-api-key": "secret-value",
-            "tokenjuice-base-url": bad,
-            "tokenjuice-models": "juice-large",
+        const res = await save("ai-meta-key", {
+            "meta-api-key": "secret-value",
+            "meta-base-url": bad,
+            "meta-models": "muse-large",
         });
         expect(res.status).toBe(400);
         expect(res.text).toContain("format check failed");

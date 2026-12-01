@@ -38,16 +38,7 @@ describe("administrator-entered provider rows", () => {
     });
 
     it("takes a redacted key, a URL and model names into Key Vault", () => {
-        expect(findManifestItem("ai-tokenjuice-key")).toMatchObject({
-            label: "TokenJuice",
-            section: "AI providers",
-            required: false,
-            fixedBy: { type: "in-app-form", submitTo: "kv", fields: [
-                { name: "tokenjuice-api-key", type: "password", required: true },
-                { name: "tokenjuice-base-url", type: "url", required: true },
-                { name: "tokenjuice-models", type: "text", required: true },
-            ] },
-        });
+        expect(findManifestItem("ai-tokenjuice-key")).toBeUndefined();
         expect(findManifestItem("ai-meta-key")).toMatchObject({
             label: "Meta (Muse)",
             section: "AI providers",
@@ -61,16 +52,15 @@ describe("administrator-entered provider rows", () => {
     });
 
     it("stays unconfigured until every setting is present, and never shows the key", async () => {
-        expect(await check("ai-tokenjuice-key")).toEqual({ status: "fail", detail: "Not yet configured." });
-        settings.set("tokenjuice-api-key", "secret-tokenjuice-value");
-        expect((await check("ai-tokenjuice-key")).status).toBe("fail");
-        settings.set("tokenjuice-base-url", "https://tj.example.test/v1");
-        expect((await check("ai-tokenjuice-key")).status).toBe("fail");
-        settings.set("tokenjuice-models", "juice-large, juice-small");
-        const passed = await check("ai-tokenjuice-key");
+        expect(await check("ai-meta-key")).toEqual({ status: "fail", detail: "Not yet configured." });
+        settings.set("meta-api-key", "secret-meta-value");
+        settings.set("meta-base-url", "https://meta-proxy.example.test/v1");
+        expect((await check("ai-meta-key")).status).toBe("fail");
+        settings.set("meta-models", "muse-large, muse-small");
+        const passed = await check("ai-meta-key");
         expect(passed).toEqual({
             status: "pass",
-            detail: "https://tj.example.test/v1 · juice-large, juice-small · key set",
+            detail: "https://meta-proxy.example.test/v1 · muse-large, muse-small · key set",
         });
     });
 

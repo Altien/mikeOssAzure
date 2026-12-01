@@ -133,13 +133,6 @@ describe("stamp startup gate",()=>{
       vaultHolding({"meta-api-key":"org-key","meta-models":"muse-spark-1.1"});
       await expect(probeStampRuntime(db())).resolves.toMatchObject({pooled:true});
     });
-    it("also needs TokenJuice's base URL, which has no default",async()=>{
-      cloud();metadata.platform_credentials=[{tier:"standard",provider:"tokenjuice",model:"tokenjuice/juice-large"}];
-      vaultHolding({"tokenjuice-api-key":"org-key","tokenjuice-models":"juice-large"});
-      await expect(probeStampRuntime(db())).rejects.toThrow("provider tokenjuice");
-      vaultHolding({"tokenjuice-api-key":"org-key","tokenjuice-models":"juice-large","tokenjuice-base-url":"https://tj.example.test/v1"});
-      await expect(probeStampRuntime(db())).resolves.toMatchObject({pooled:true});
-    });
     it("accepts a tier's own settings",async()=>{
       cloud();metadata.platform_credentials=[{tier:"standard",provider:"meta",model:"meta/muse-spark-1.1"}];
       vaultHolding({"platform-standard-meta-api-key":"tier-key","platform-standard-meta-models":"muse-spark-1.1"});

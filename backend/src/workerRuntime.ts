@@ -21,7 +21,7 @@ import {
     MCP_TOKEN_REFRESH_WINDOW_MS,
 } from "./jobs/registry";
 import { enqueueDbJob } from "./lib/dbq/enqueue";
-import { runStaleWorkSweep } from "./jobs/maintenance";
+import { runModelCatalogueSweep, runStaleWorkSweep } from "./jobs/maintenance";
 import { startUploadProcessingWorkers } from "./modules/uploads/uploads.service";
 import { uploadProcessingConfiguration } from "./lib/runtimeConfig";
 import { createPlatformSupabase, createServerSupabase } from "./lib/supabase";
@@ -71,6 +71,7 @@ const mcpRefreshFailures = createPollFailureGate({
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
 let initialSweep: ReturnType<typeof setTimeout> | null = null;
 let mcpRefreshTimer: ReturnType<typeof setInterval> | null = null;
+let modelCatalogueTimer: ReturnType<typeof setInterval> | null = null;
 let stopUploadWorker: (() => void) | null = null;
 
 /**
@@ -204,6 +205,15 @@ export async function startAllWorkers(roles: readonly WorkerRole[] = WORKER_ROLE
             });
     mcpRefreshTimer = setInterval(runMcpRefresh, MCP_REFRESH_SWEEP_INTERVAL_MS);
     mcpRefreshTimer.unref();
+    let catalogueSweepRunning = false;
+    modelCatalogueTimer = setInterval(() => {
+        if (catalogueSweepRunning) return;
+        catalogueSweepRunning = true;
+        void runModelCatalogueSweep().catch((error) => {
+            reportError(error, { tags: { operation: "maintenance.model_catalog" } });
+        }).finally(() => { catalogueSweepRunning = false; });
+    }, 30_000);
+    modelCatalogueTimer.unref();
     started = true;
 }
 
@@ -212,9 +222,11 @@ export async function stopAllWorkers(): Promise<void> {
     if (initialSweep) clearTimeout(initialSweep);
     if (sweepTimer) clearInterval(sweepTimer);
     if (mcpRefreshTimer) clearInterval(mcpRefreshTimer);
+    if (modelCatalogueTimer) clearInterval(modelCatalogueTimer);
     initialSweep = null;
     sweepTimer = null;
     mcpRefreshTimer = null;
+    modelCatalogueTimer = null;
     if (stopUploadWorker) {
         stopUploadWorker();
         stopUploadWorker = null;

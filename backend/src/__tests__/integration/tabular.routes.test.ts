@@ -512,6 +512,11 @@ describe("tabular.routes", () => {
                 ok: true,
                 orgId: "org-1",
             });
+            supabaseState.tables.org_members = { data: { org_id: "org-1" }, error: null };
+            supabaseState.tables.org_router_models = {
+                data: [{ router: "claude", model_id: "claude-sonnet-5-5" }],
+                error: null,
+            };
             await request(app)
                 .post("/api/tabular-review")
                 .set(...AUTH)

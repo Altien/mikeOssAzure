@@ -270,10 +270,9 @@ describe("maxOutputTokensFor", () => {
     expect(maxOutputTokensFor("opencode-go")).toBe(16_384);
   });
 
-  it("leaves Kimi, TokenJuice, Meta and Azure OpenAI to the provider", () => {
+  it("leaves Kimi, Meta and Azure OpenAI to the provider", () => {
     delete process.env.LLM_MAX_OUTPUT_TOKENS;
     expect(maxOutputTokensFor("kimi")).toBeUndefined();
-    expect(maxOutputTokensFor("tokenjuice")).toBeUndefined();
     expect(maxOutputTokensFor("meta")).toBeUndefined();
     expect(maxOutputTokensFor("azureOpenai")).toBeUndefined();
   });

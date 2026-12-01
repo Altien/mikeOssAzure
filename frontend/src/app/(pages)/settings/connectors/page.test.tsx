@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { captureRequestOwner } = vi.hoisted(() => ({ captureRequestOwner: vi.fn(() => () => true) }));
 vi.mock("@/app/hooks/useRequestOwner", () => ({ useRequestOwner: () => ({ capture: captureRequestOwner }) }));
+vi.mock("@/app/components/settings/PersonalProviderKeys", () => ({
+    MemberProviderKeys: () => null,
+}));
 import ConnectorsPage from "./page";
 import {
     MikeApiError,

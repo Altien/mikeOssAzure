@@ -74,9 +74,15 @@ function dbWithProfile(profile: Record<string, string | null>): Db {
 }
 
 describe("playbookConfiguration", () => {
+  const firstPartySelections = {
+    claude: ["claude-opus-5-5", "claude-sonnet-5-5"],
+    gemini: ["gemini-3.8-flash"],
+    openai: ["gpt-6.1-sol"],
+  };
+
   beforeEach(() => {
     filterTenantModels.mockReset().mockImplementation(async (models: readonly unknown[]) => [...models]);
-    routerModels.current = {};
+    routerModels.current = firstPartySelections;
     workspace.current = null;
     getUserApiKeys.mockResolvedValue({
       claude: "sk-ant",
@@ -124,18 +130,16 @@ describe("playbookConfiguration", () => {
   describe("administrator-entered providers", () => {
     beforeEach(() => {
       vi.stubEnv("KEY_VAULT_NAME", "");
-      vi.stubEnv("TOKENJUICE_API_KEY", "org-key");
-      vi.stubEnv("TOKENJUICE_BASE_URL", "https://tj.example.test/v1");
-      vi.stubEnv("TOKENJUICE_MODELS", "juice-large");
-      vi.stubEnv("META_API_KEY", "");
-      vi.stubEnv("META_MODELS", "");
+      vi.stubEnv("META_API_KEY", "org-key");
+      vi.stubEnv("META_BASE_URL", "");
+      vi.stubEnv("META_MODELS", "muse-large");
     });
     afterEach(() => vi.unstubAllEnvs());
 
     it("offers a configured model alongside the others", async () => {
       const config = await playbookConfiguration("u1", dbWithProfile({}));
 
-      expect(config.availableModelIds).toContain("tokenjuice/juice-large");
+      expect(config.availableModelIds).toContain("meta/muse-large");
       expect(config.availableModelIds).toContain("claude-sonnet-5-5");
     });
 
@@ -144,16 +148,16 @@ describe("playbookConfiguration", () => {
 
       const config = await playbookConfiguration("u1", dbWithProfile({}));
 
-      expect(config.availableModelIds).toEqual(["tokenjuice/juice-large"]);
-      expect(config.defaultModel).toBe("tokenjuice/juice-large");
+      expect(config.availableModelIds).toEqual(["meta/muse-large"]);
+      expect(config.defaultModel).toBe("meta/muse-large");
     });
 
     it("leaves it out when its settings are incomplete", async () => {
-      vi.stubEnv("TOKENJUICE_MODELS", "");
+      vi.stubEnv("META_MODELS", "");
 
       const config = await playbookConfiguration("u1", dbWithProfile({}));
 
-      expect(config.availableModelIds).not.toContain("tokenjuice/juice-large");
+      expect(config.availableModelIds).not.toContain("meta/muse-large");
     });
 
     it("leaves it out for a tenant whose allowlist does not name it", async () => {
@@ -161,7 +165,7 @@ describe("playbookConfiguration", () => {
 
       const config = await playbookConfiguration("u1", dbWithProfile({}));
 
-      expect(config.availableModelIds).not.toContain("tokenjuice/juice-large");
+      expect(config.availableModelIds).not.toContain("meta/muse-large");
     });
   });
 
@@ -190,8 +194,16 @@ describe("playbookConfiguration", () => {
     expect(deselected.defaultModel).toBe("gemini-3.8-flash");
     expect(deselected.availableModelIds).not.toContain("openrouter/acme/model-x");
 
-    routerModels.current = { openrouter: ["acme/model-x"] };
+    routerModels.current = { ...firstPartySelections, openrouter: ["acme/model-x"] };
     const selected = await playbookConfiguration("u1", dbWithProfile(profile));
     expect(selected.defaultModel).toBe("openrouter/acme/model-x");
+  });
+
+  it("offers a saved model from a live direct catalogue", async () => {
+    routerModels.current = { openai: ["gpt-live-preview"] };
+
+    const config = await playbookConfiguration("u1", dbWithProfile({}));
+
+    expect(config.availableModelIds).toEqual(["openai/gpt-live-preview"]);
   });
 });

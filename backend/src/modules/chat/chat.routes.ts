@@ -55,6 +55,7 @@ import { sendInternalError } from "../../lib/httpError";
 import { requestStreamRunStop } from "../../lib/streamRuns";
 import { sendServiceFailure } from "../../lib/serviceResult";
 import { titleModelForChat } from "../../lib/modelSelection";
+import { resolveRequestedModel } from "../../lib/routerModels";
 import {
     releaseMemoryConversationTurn,
     scheduleMemoryConsolidation,
@@ -739,12 +740,16 @@ chatRouter.post("/", requireAuth, asyncRoute(async (req, res) => {
                       .join("\n")
                 : "";
             titlePromise = shouldGenerateTitle
-                ? generateAssistantChatTitle({
-                      abortSignal: stream.signal,
-                      model: titleModelForChat(selectedModel, titleModel),
-                      message: titleMessage,
-                      apiKeys,
-                  })
+                ? resolveRequestedModel(
+                      titleModelForChat(selectedModel, titleModel),
+                      selectedModel, userId, db, "fallback", orgId,
+                  )
+                      .then((model) => generateAssistantChatTitle({
+                          abortSignal: stream.signal,
+                          model,
+                          message: titleMessage,
+                          apiKeys,
+                      }))
                       .then(async (title) => {
                           if (stream.signal.aborted) return;
                           const saved = await updateChatTitle(db, {

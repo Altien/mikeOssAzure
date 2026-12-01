@@ -152,7 +152,6 @@ describe("word add-in model catalog", () => {
             "vertex",
             "xai",
             "custom",
-            "tokenjuice",
             "meta",
         ] as const;
         const sharedIds = [
@@ -160,7 +159,6 @@ describe("word add-in model catalog", () => {
             "openrouter/openai/gpt-5.4",
             "vercel/openai/gpt-5.4",
             "opencode-go/glm-5",
-            "tokenjuice/juice-large",
             "meta/muse-spark-1.1",
             ...BYOK_PROBES,
         ];

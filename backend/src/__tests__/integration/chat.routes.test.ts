@@ -119,6 +119,17 @@ afterEach(() => {
     expect(unexpectedFetch).not.toHaveBeenCalled();
 });
 
+const chatModelSelections = [
+    { router: "claude", model_id: "claude-sonnet-5-5" },
+    { router: "claude", model_id: "claude-opus-5-5" },
+    { router: "gemini", model_id: "gemini-3.8-flash" },
+    { router: "openai", model_id: "gpt-6-luna" },
+    { router: "openai", model_id: "gpt-6.1-sol" },
+];
+const chatMemberKeyPolicies = { claude: "any", gemini: "any", openai: "any" };
+const chatMemberKeys = Object.keys(chatMemberKeyPolicies).map((provider) => ({ provider, iv: `test-${provider}` }));
+const chatMemberSelections = chatModelSelections.map((row) => ({ ...row, member_key_iv: `test-${row.router}` }));
+
 // A permissive, chainable Supabase stub. Every query-builder method returns the
 // same object (so arbitrary chains work), the object is awaitable (thenable),
 // and the terminal single()/maybeSingle() resolve to a chat row. The chat
@@ -230,6 +241,8 @@ function makeQuery(table: string) {
   });
   q.single = vi.fn(() => Promise.resolve(result));
   q.maybeSingle = vi.fn(() => {
+    if (table === "tenant_settings")
+      return Promise.resolve({ data: { member_key_policies: chatMemberKeyPolicies }, error: null });
     if (
       didSelect &&
       table === "chat_messages" &&
@@ -322,6 +335,13 @@ function makeQuery(table: string) {
             }
             if (!activeUpdate && didSelect && table === "chat_messages" && selectedFields === "content")
                 return { data: [], error: null };
+            if (!activeUpdate && didSelect && table === "org_router_models")
+                return { data: chatModelSelections, error: null };
+            if (!activeUpdate && didSelect && table === "user_api_keys")
+                return { data: chatMemberKeys, error: null };
+            if (!activeUpdate && didSelect && table === "user_router_models")
+                return { data: chatMemberSelections.filter(({ router }) =>
+                    selectState.filters.some(({ column, value }) => column === "router" && value === router)), error: null };
             if (!activeUpdate && didSelect && ["mike_workflows", "workflows", "workflow_shares"].includes(table))
                 return { data: [], error: null };
             return result;
@@ -501,6 +521,7 @@ describe("POST /chat — streaming endpoint", () => {
 
     it("streams SSE with a chat_id event on the happy path", async () => {
         const chatLib = await import("../../modules/chat/engine/index.js");
+        const { generateAssistantChatTitle } = await import("../../modules/chat/chat.title.js");
         let reservationExistedBeforeStreaming = false;
         runLLMStream.mockImplementation(async () => {
             reservationExistedBeforeStreaming = !!findAssistantReservation();
@@ -520,6 +541,9 @@ describe("POST /chat — streaming endpoint", () => {
         expect(res.headers["content-type"]).toContain("text/event-stream");
         expect(res.text).toContain('"type":"chat_id"');
         expect(res.text).toContain('"type":"chat_title"');
+        expect(generateAssistantChatTitle).toHaveBeenCalledWith(
+            expect.objectContaining({ model: VALID_BODY.model }),
+        );
         expect(runLLMStream).toHaveBeenCalledTimes(1);
         expect(runLLMStream).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -2483,6 +2507,14 @@ function makeRbacDb(
                 );
             if (table === "user_profiles")
                 return tableQuery(overrides.profiles ?? [], table);
+            if (table === "tenant_settings")
+                return tableQuery({ member_key_policies: chatMemberKeyPolicies }, table);
+            if (table === "org_router_models")
+                return tableQuery(chatModelSelections, table);
+            if (table === "user_api_keys")
+                return tableQuery(chatMemberKeys, table);
+            if (table === "user_router_models")
+                return tableQuery(chatMemberSelections, table);
             return tableQuery(null, table);
         }),
         rpc: vi.fn((fn: string, args: unknown) => {

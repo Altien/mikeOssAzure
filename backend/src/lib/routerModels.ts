@@ -2,11 +2,15 @@ import { createServerSupabase } from "./supabase";
 import { UserFacingError } from "./safeError";
 import { ProviderConfigurationError } from "./llm/providerErrors";
 import type { Db } from "./supabase";
-import { ACCOUNT_MODEL_LABELS, resolveModel } from "./llm/models";
+import { ACCOUNT_MODEL_LABELS, builtInModelIds, providerForModel, resolveModel, type DirectCatalogProvider } from "./llm/models";
 import { getConfiguredModel } from "./llm/registry";
 import { log, tpl } from "./log";
+import { getTenantSettings, type TenantSettings } from "./tenantSettings";
+import { currentTenant } from "./tenantContext";
+import { allowedMemberCatalogIds, isMemberKeyProvider, MEMBER_KEY_PROVIDERS, memberKeyPolicy } from "./llm/memberKeys";
 
 export type RouterSlug =
+    | DirectCatalogProvider
     | "openrouter"
     | "vercel"
     | "opencode-go"
@@ -15,6 +19,9 @@ export type RouterSlug =
     | "azure-foundry"
     | "vertex"
     | "xai"
+    | "zai"
+    | "deepseek"
+    | "cohere"
     | "custom";
 
 /**
@@ -23,6 +30,11 @@ export type RouterSlug =
  * string is what lets the selection, gating and key lookups stay generic.
  */
 export const ROUTER_SLUGS: readonly RouterSlug[] = [
+    "claude",
+    "openai",
+    "gemini",
+    "mistral",
+    "kimi",
     "openrouter",
     "vercel",
     "opencode-go",
@@ -31,11 +43,16 @@ export const ROUTER_SLUGS: readonly RouterSlug[] = [
     "azure-foundry",
     "vertex",
     "xai",
+    "zai",
+    "deepseek",
+    "cohere",
     "custom",
 ];
 
 /** One saved model selection per router. */
 export type RouterModelSelections = Record<RouterSlug, string[]>;
+
+const directBuiltInRouters = new Map(builtInModelIds().map((id) => [id, providerForModel(id) as DirectCatalogProvider]));
 
 /** The router a namespaced app-level model id routes through, if any. */
 export function routerForModelId(model: string): RouterSlug | null {
@@ -46,7 +63,11 @@ export function routerForModelId(model: string): RouterSlug | null {
     if (getConfiguredModel(model)) return null;
     // "azure-foundry/" does not start with "azure/", so no slug shadows
     // another; the trailing slash is what keeps that true.
-    return ROUTER_SLUGS.find((slug) => model.startsWith(`${slug}/`)) ?? null;
+    return ROUTER_SLUGS.find((slug) => model.startsWith(`${slug}/`)) ?? directBuiltInRouters.get(model) ?? null;
+}
+
+export function routerCatalogId(router: RouterSlug, model: string): string {
+    return model.startsWith(`${router}/`) ? model.slice(router.length + 1) : model;
 }
 
 /**
@@ -56,11 +77,11 @@ export function routerForModelId(model: string): RouterSlug | null {
  */
 export function isRouterModelSelected(
     model: string,
-    selections: RouterModelSelections,
+    selections: Partial<RouterModelSelections>,
 ): boolean {
     const router = routerForModelId(model);
     if (!router) return true;
-    return selections[router].includes(model.slice(router.length + 1));
+    return selections[router]?.includes(routerCatalogId(router, model)) ?? false;
 }
 
 /** Router labels as the settings UI names them, for user-facing messages. */
@@ -77,9 +98,8 @@ const ROUTER_LABELS: Record<RouterSlug, string> = {
  * authenticated user hand-craft a request that runs an arbitrary, arbitrarily
  * expensive gateway model on the operator's env key. This choke point
  * additionally requires a router model to be in the saved selection that
- * governs the key it would run on: the organization's, when the work belongs
- * to one that holds this router's key (`orgId`), and otherwise the
- * requesting user's.
+ * governs the key it would run on. In an organisation workspace this can
+ * be the shared selection or the member's approved, credential-bound list.
  *
  * `onOutsideSelection` picks what "not in the selection" means to the caller:
  * - "throw" (the request path): the user named this model in THIS request, so
@@ -100,15 +120,26 @@ export async function resolveRequestedModel(
     const resolved = resolveModel(requested, fallback);
     const router = routerForModelId(resolved);
     if (!router) return resolved;
+    // Internal callers without a workspace keep the built-in catalogue.
+    // Tenant work and every organisation workspace use saved selections.
+    if (!orgId && !currentTenant() && directBuiltInRouters.has(resolved)) return resolved;
     const fromOrganization =
         !!orgId && (await orgRouterKeyOwners(userId, orgId, db)).has(router);
-    const selection = fromOrganization
-        ? await getOrgRouterModels(orgId, router, db)
-        : await getUserRouterModels(userId, router, db);
-    if (selection.includes(resolved.slice(router.length + 1))) {
+    const rawId = routerCatalogId(router, resolved);
+    if (fromOrganization && (await getOrgRouterModels(orgId, router, db)).includes(rawId)) {
+        return resolved;
+    }
+    const access = await memberSelectionAccess(userId, db, [router]);
+    if ((!fromOrganization || access.versions[router]) &&
+        (await getUserRouterModels(userId, router, db, access)).includes(rawId)) {
         return resolved;
     }
     if (onOutsideSelection === "throw") {
+        if (access.versions[router]) {
+            throw new ProviderConfigurationError(
+                "This model is unavailable for your key. Choose a model in Settings → Connectors or choose an available shared model.",
+            );
+        }
         throw new ProviderConfigurationError(
             fromOrganization
                 ? `Model ${resolved} is not in your organization's saved ${ROUTER_LABELS[router]} models — an organization admin can add it in Organization Settings.`
@@ -147,13 +178,37 @@ function isMissingRouterModelsTable(error: unknown): boolean {
 
 let warnedMissingTable = false;
 
+type MemberSelectionAccess = {
+    settings: TenantSettings | null;
+    versions: Partial<Record<RouterSlug, string>>;
+    tenantScoped?: boolean;
+};
+
+async function memberSelectionAccess(
+    userId: string, db: Db, routers: readonly RouterSlug[] = MEMBER_KEY_PROVIDERS,
+): Promise<MemberSelectionAccess> {
+    const settings = await getTenantSettings({ fresh: true });
+    const tenantScoped = currentTenant() !== undefined;
+    const providers = routers.filter((provider) => memberKeyPolicy(provider, settings) !== "off");
+    if (!providers.length) return { settings, versions: {}, tenantScoped };
+    const { data, error } = await db.from("user_api_keys").select("provider, iv").eq("user_id", userId).in("provider", providers);
+    if (error) throw error;
+    return {
+        settings,
+        tenantScoped,
+        versions: Object.fromEntries((data ?? []).map(({ provider, iv }) => [provider, iv])),
+    };
+}
+
 /** Every router's saved selection for a user, in one round of queries. */
 export async function getAllUserRouterModels(
     userId: string,
     db: Db = createServerSupabase(),
+    access?: MemberSelectionAccess,
 ): Promise<RouterModelSelections> {
+    const member = access ?? await memberSelectionAccess(userId, db);
     const selections = await Promise.all(
-        ROUTER_SLUGS.map((slug) => getUserRouterModels(userId, slug, db)),
+        ROUTER_SLUGS.map((slug) => getUserRouterModels(userId, slug, db, member)),
     );
     return Object.fromEntries(
         ROUTER_SLUGS.map((slug, index) => [slug, selections[index]]),
@@ -162,12 +217,16 @@ export async function getAllUserRouterModels(
 
 export async function getUserRouterModels(
     userId: string,
-    router: string,
+    router: RouterSlug,
     db: Db = createServerSupabase(),
+    member?: MemberSelectionAccess,
 ): Promise<string[]> {
+    const version = member?.versions[router];
+    // A profile preference cannot authorise spending a shared credential.
+    if (member?.tenantScoped && isMemberKeyProvider(router) && !version) return [];
     const { data, error } = await db
         .from("user_router_models")
-        .select("model_id")
+        .select("model_id, member_key_iv")
         .eq("user_id", userId)
         .eq("router", router)
         .order("sort_order", { ascending: true })
@@ -187,11 +246,14 @@ export async function getUserRouterModels(
         throw error;
     }
 
-    return (data ?? []).flatMap((row) =>
-        typeof row.model_id === "string" && row.model_id.trim()
+    const models = (data ?? []).flatMap((row) =>
+        (row.member_key_iv ?? undefined) === version && typeof row.model_id === "string" && row.model_id.trim()
             ? [row.model_id.trim()]
             : [],
     );
+    return version && member && isMemberKeyProvider(router)
+        ? allowedMemberCatalogIds(router, models, (id) => id, member.settings)
+        : models;
 }
 
 // ---------------------------------------------------------------------------
@@ -283,7 +345,8 @@ export async function getEffectiveRouterModels(
     orgId: string | null | undefined,
     db: Db = createServerSupabase(),
 ): Promise<RouterModelSelections> {
-    const own = await getAllUserRouterModels(userId, db);
+    const access = await memberSelectionAccess(userId, db);
+    const own = await getAllUserRouterModels(userId, db, access);
     if (!orgId) return own;
     const held = await orgRouterKeyOwners(userId, orgId, db);
     if (held.size === 0) return own;
@@ -291,7 +354,9 @@ export async function getEffectiveRouterModels(
     return Object.fromEntries(
         ROUTER_SLUGS.map((slug) => [
             slug,
-            held.has(slug) ? organization[slug] : own[slug],
+            held.has(slug)
+                ? [...new Set([...organization[slug], ...(access.versions[slug] ? own[slug] : [])])]
+                : own[slug],
         ]),
     ) as RouterModelSelections;
 }

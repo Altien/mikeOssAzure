@@ -21,6 +21,11 @@ const accountModelId =
  * slash there would reject its entire catalog.
  */
 const ROUTER_MODEL_ID_CHECK: Record<RouterSlug, ModelIdCheck> = {
+    claude: accountModelId("claude"),
+    openai: accountModelId("openai"),
+    gemini: accountModelId("gemini"),
+    mistral: accountModelId("mistral"),
+    kimi: accountModelId("kimi"),
     openrouter: (id) => CATALOG_MODEL_ID_RE.test(id),
     vercel: (id) => CATALOG_MODEL_ID_RE.test(id),
     "opencode-go": (id) => /^[^\s]+$/.test(id),
@@ -37,6 +42,9 @@ const ROUTER_MODEL_ID_CHECK: Record<RouterSlug, ModelIdCheck> = {
     "azure-foundry": accountModelId("azure-foundry"),
     vertex: accountModelId("vertex"),
     xai: accountModelId("xai"),
+    zai: accountModelId("zai"),
+    deepseek: accountModelId("deepseek"),
+    cohere: accountModelId("cohere"),
     custom: accountModelId("custom"),
 };
 export function normalizeRouterModels(

@@ -227,9 +227,7 @@ describe("dev providers: kimi and azureOpenai", () => {
 // only once key, base URL and model names are all set on /install.
 describe("administrator-entered providers", () => {
     it("names each provider, whatever its model is called", () => {
-        expect(getModelProvider("tokenjuice/gpt-custom")).toBe("tokenjuice");
         expect(getModelProvider("meta/muse-spark-1.1")).toBe("meta");
-        expect(providerLabel("tokenjuice")).toBe("TokenJuice");
         expect(providerLabel("meta")).toBe("Meta (Muse)");
     });
 

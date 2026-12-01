@@ -11,7 +11,7 @@ import {
 } from "@mike/ui";
 import { isModelAvailable, providerKeyStates } from "@/app/lib/modelAvailability";
 import {
-  MODELS, mergeConfiguredModelOptions,
+  mergeConfiguredModelOptions,
   allRouterModelOptions,
   modelDisplayName,
   noModelsReason,
@@ -92,7 +92,6 @@ export function ModelToggle({
     model.free ? { ...model, notice: FREE_MODEL_NOTICE } : model,
   );
   const models = mergeConfiguredModelOptions(configuredModels, [
-    ...MODELS,
     ...allRouterModelOptions(selections),
     ...extraModels.map((model) => ({
       ...model,

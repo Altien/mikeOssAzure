@@ -80,7 +80,7 @@ function quotaRefusalRetries(): LanguageModelMiddleware {
  * go through the Anthropic adapter, which does not recognise them and would
  * otherwise fall back to 4,096. There the number raises the limit.
  *
- * Kimi, TokenJuice and Meta (OpenAI-compatible) send no limit, like the rest:
+ * Kimi and Meta (OpenAI-compatible) send no limit, like the rest:
  * a fixed 16,384 cut long drafts short on models that allow far more.
  */
 const PROVIDERS_KEEPING_LEGACY_OUTPUT_LIMIT: ReadonlySet<Provider> = new Set<Provider>([

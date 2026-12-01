@@ -1110,6 +1110,14 @@ export async function updateUserProfile(payload: {
     azureFoundryModels?: string[];
     vertexModels?: string[];
     xaiModels?: string[];
+    claudeModels?: string[];
+    openaiModels?: string[];
+    geminiModels?: string[];
+    mistralModels?: string[];
+    kimiModels?: string[];
+    zaiModels?: string[];
+    deepseekModels?: string[];
+    cohereModels?: string[];
     customModels?: string[];
 }, isCurrentAccount?: () => boolean): Promise<UserProfile> {
     return apiRequest<UserProfile>("settings.profile", "/user/profile", {
@@ -1287,7 +1295,8 @@ export type ApiKeyProvider =
     | "vertex"
     | "xai"
     | "custom"
-    | "tokenjuice"
+    | "zai"
+    | "cohere"
     | "meta"
     | "azure_openai"
     | WebSearchBackend;
@@ -1314,8 +1323,11 @@ export type ApiKeyState = Record<
     }
 > & { modelAllowlist?: readonly string[] | null };
 
-/** Pooled mode only: per model provider, who supplies the key. */
+export type MemberKeyPolicy = "off" | "listed" | "any";
+
+/** The organisation's policy and whether this member has saved a key. */
 export type PooledKeyStatus = {
+    memberKeyPolicy?: MemberKeyPolicy;
     /** Models the member may run on their own key; empty when they may not set one. */
     memberKeyModels: string[];
     memberKeySet: boolean;
@@ -1366,54 +1378,77 @@ export async function getConfiguredModels(): Promise<ConfiguredModelOption[]> {
  * is listed with the key that organization's work runs on — how its admins
  * choose the models its key may run — and otherwise with the caller's own.
  */
-async function getProviderCatalog(
+export async function getProviderCatalog(
     provider: string,
     workspace?: string,
+    refresh = false,
 ): Promise<RouterCatalogModel[]> {
-    const query = workspace
-        ? `?workspace=${encodeURIComponent(workspace)}`
-        : "";
+    const params = new URLSearchParams();
+    if (workspace) params.set("workspace", workspace);
+    if (refresh) params.set("refresh", "true");
+    const query = params.size ? `?${params}` : "";
     const { models } = await apiRequest<{ models: RouterCatalogModel[] }>(
         "settings.keys", `/models/${provider}${query}`,
     );
     return models;
 }
 
+export async function getMemberProviderCatalog(provider: string, refresh = false): Promise<RouterCatalogModel[]> {
+    const { models } = await apiRequest<{ models: RouterCatalogModel[] }>(
+        "settings.keys", `/models/${provider}/member-catalogue${refresh ? "?refresh=true" : ""}`,
+    );
+    return models;
+}
+
+export async function saveMemberProviderModels(provider: string, models: string[]): Promise<void> {
+    await apiRequest("settings.keys", `/models/${provider}/member-models`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model_ids: models }),
+    });
+}
+
 export function getOpenRouterModels(
     workspace?: string,
+    refresh = false,
 ): Promise<RouterCatalogModel[]> {
-    return getProviderCatalog("openrouter", workspace);
+    return getProviderCatalog("openrouter", workspace, refresh);
 }
 
 export function getVercelModels(
     workspace?: string,
+    refresh = false,
 ): Promise<RouterCatalogModel[]> {
-    return getProviderCatalog("vercel", workspace);
+    return getProviderCatalog("vercel", workspace, refresh);
 }
 
 export function getBedrockModels(
     workspace?: string,
+    refresh = false,
 ): Promise<RouterCatalogModel[]> {
-    return getProviderCatalog("bedrock", workspace);
+    return getProviderCatalog("bedrock", workspace, refresh);
 }
 
 export function getXaiModels(
     workspace?: string,
+    refresh = false,
 ): Promise<RouterCatalogModel[]> {
-    return getProviderCatalog("xai", workspace);
+    return getProviderCatalog("xai", workspace, refresh);
 }
 
 /** Models reported by the user's own OpenAI-compatible endpoint. */
 export function getCustomEndpointModels(
     workspace?: string,
+    refresh = false,
 ): Promise<RouterCatalogModel[]> {
-    return getProviderCatalog("custom", workspace);
+    return getProviderCatalog("custom", workspace, refresh);
 }
 
 export function getOpenCodeGoModels(
     workspace?: string,
+    refresh = false,
 ): Promise<RouterCatalogModel[]> {
-    return getProviderCatalog("opencode-go", workspace);
+    return getProviderCatalog("opencode-go", workspace, refresh);
 }
 
 /**
@@ -2389,6 +2424,9 @@ export interface OrgApiKeySettings {
     /** Whether the caller may change any of this (owners and admins). */
     can_manage: boolean;
     can_manage_models: boolean;
+    can_manage_member_keys?: boolean;
+    member_key_policies?: Record<string, MemberKeyPolicy>;
+    member_key_models?: Record<string, string[]>;
 }
 
 export async function getOrgApiKeys(orgId: string): Promise<OrgApiKeySettings> {
@@ -2425,6 +2463,19 @@ export async function saveOrgRouterModels(
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ model_ids: modelIds }),
+        },
+    );
+}
+
+export async function saveInstallMemberKeyPolicy(
+    orgId: string, provider: ApiKeyProvider, mode: MemberKeyPolicy, modelIds?: string[],
+): Promise<OrgApiKeySettings> {
+    return apiRequest<OrgApiKeySettings>(
+        "organizations.manage", `/orgs/${orgId}/api-keys/${provider}/member-key-policy`,
+        {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode, model_ids: modelIds }),
         },
     );
 }

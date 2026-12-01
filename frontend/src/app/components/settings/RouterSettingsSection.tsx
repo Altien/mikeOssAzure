@@ -5,6 +5,7 @@ import { Check, ChevronDown, Loader2, X } from "lucide-react";
 import {
   DropdownButton,
   DropdownSurface,
+  TextButtonUI,
 } from "@mike/ui";
 import { OptionPill } from "@/app/components/ui/option-pill";
 import { FieldLabel, FormTextInput } from "@/app/components/ui/form-field";
@@ -14,6 +15,8 @@ import {
   getBedrockModels,
   getCustomEndpointModels,
   getXaiModels,
+  getProviderCatalog,
+  getMemberProviderCatalog,
   getOpenRouterModels,
   getVercelModels,
   type ApiKeySettings,
@@ -77,6 +80,11 @@ const ROUTER_MODEL_ID: Record<
   RouterSlug,
   { accepts: (id: string) => boolean; shape: string; example: string; hint?: string }
 > = {
+  claude: { accepts: accountModelId("claude"), shape: "a model name with no spaces", example: "claude-sonnet-5-5" },
+  openai: { accepts: accountModelId("openai"), shape: "a model name with no spaces", example: "gpt-6-astra" },
+  gemini: { accepts: accountModelId("gemini"), shape: "a model name with no spaces", example: "gemini-3.8-flash" },
+  mistral: { accepts: accountModelId("mistral"), shape: "a model name with no spaces", example: "mistral-large-4" },
+  kimi: { accepts: accountModelId("kimi"), shape: "a model name with no spaces", example: "kimi-k3" },
   openrouter: {
     accepts: (id) => CATALOG_MODEL_ID_RE.test(id),
     shape: "vendor/model",
@@ -119,6 +127,9 @@ const ROUTER_MODEL_ID: Record<
     shape: "a model name with no spaces",
     example: "grok-4.3",
   },
+  zai: { accepts: accountModelId("zai"), shape: "a model name with no spaces", example: "glm-5" },
+  deepseek: { accepts: accountModelId("deepseek"), shape: "a model name with no spaces", example: "deepseek-chat" },
+  cohere: { accepts: accountModelId("cohere"), shape: "a model name with no spaces", example: "command-a-03-2025" },
   custom: {
     accepts: accountModelId("custom"),
     shape: "a model name with no spaces",
@@ -173,9 +184,17 @@ function catalogModelMatches(model: RouterCatalogModel, query: string) {
 const ROUTER_SETTINGS: readonly {
   provider: RouterSlug;
   label: string;
-  loadCatalog?: (workspace?: string) => Promise<RouterCatalogModel[]>;
+  loadCatalog?: (workspace?: string, refresh?: boolean) => Promise<RouterCatalogModel[]>;
   catalogScope?: (settings: ApiKeySettings | undefined) => string | undefined;
 }[] = [
+  ...([
+    ["claude", "Anthropic"], ["openai", "OpenAI"], ["gemini", "Gemini"],
+    ["mistral", "Mistral AI"], ["kimi", "Moonshot (Kimi)"], ["zai", "Z.ai"],
+    ["deepseek", "DeepSeek"], ["cohere", "Cohere"],
+  ] as const).map(([provider, label]) => ({
+    provider, label,
+    loadCatalog: (workspace?: string, refresh?: boolean) => getProviderCatalog(provider, workspace, refresh),
+  })),
   { provider: "openrouter", label: "OpenRouter", loadCatalog: getOpenRouterModels },
   { provider: "vercel", label: "Vercel AI Gateway", loadCatalog: getVercelModels },
   { provider: "opencode-go", label: "OpenCode Go", loadCatalog: getOpenCodeGoModels },
@@ -210,7 +229,8 @@ export type RouterModelsStore = {
   settings: ApiKeySettings | undefined;
   save: (provider: RouterSlug, models: string[]) => Promise<boolean>;
   /** The organization whose key lists the catalogs. */
-  workspace: string;
+  workspace?: string;
+  memberKey?: boolean;
   description: string;
 };
 
@@ -244,7 +264,7 @@ export function RouterSettingsSection({
   if (visible.length === 0) return null;
 
   return (
-    <section id="routers" className="scroll-mt-6 space-y-3">
+    <section id={source.memberKey ? `${provider}-member-models` : "routers"} className="scroll-mt-6 space-y-3">
       <FieldLabel as="p">Model Selections</FieldLabel>
       <SettingsDescription>{source.description}</SettingsDescription>
       <div className="space-y-4">
@@ -255,6 +275,7 @@ export function RouterSettingsSection({
             label={router.label}
             selection={source.selections[router.provider]}
             loadCatalog={router.loadCatalog}
+            memberKey={source.memberKey}
             catalogWorkspace={source.workspace}
             onSave={(models) => source.save(router.provider, models)}
           />
@@ -269,6 +290,7 @@ function RouterModelsSetting({
   label,
   selection,
   loadCatalog,
+  memberKey,
   catalogWorkspace,
   onSave,
 }: {
@@ -276,7 +298,8 @@ function RouterModelsSetting({
   label: string;
   selection: string[];
   /** Omitted for providers with no listable catalog: IDs are typed only. */
-  loadCatalog?: (workspace?: string) => Promise<RouterCatalogModel[]>;
+  loadCatalog?: (workspace?: string, refresh?: boolean) => Promise<RouterCatalogModel[]>;
+  memberKey?: boolean;
   /** The organization whose key lists the catalog; the caller's when unset. */
   catalogWorkspace?: string;
   onSave: (models: string[]) => Promise<boolean>;
@@ -286,6 +309,9 @@ function RouterModelsSetting({
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [activeCatalogIndex, setActiveCatalogIndex] = useState(-1);
   const [saving, setSaving] = useState(false);
+  const [refreshes, setRefreshes] = useState(0);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const lastRefresh = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const typeaheadRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -294,7 +320,12 @@ function RouterModelsSetting({
   useEffect(() => {
     if (!loadCatalog) return;
     let cancelled = false;
-    loadCatalog(catalogWorkspace)
+    const refresh = lastRefresh.current !== refreshes;
+    lastRefresh.current = refreshes;
+    setLoadingCatalog(true);
+    const pending = memberKey ? getMemberProviderCatalog(provider, refresh)
+      : refresh ? loadCatalog(catalogWorkspace, true) : loadCatalog(catalogWorkspace);
+    pending
       .then((models) => {
         if (!cancelled) {
           setCatalog(models);
@@ -308,14 +339,16 @@ function RouterModelsSetting({
         if (!cancelled) {
           setCatalog([]);
           setError(
-            `${label}'s model list could not be loaded. You can still type a model ID.`,
+            memberKey ? "Your model list could not be loaded. Check your key and try again."
+              : `${label}'s model list could not be loaded. You can still type a model ID.`,
           );
         }
-      });
+      })
+      .finally(() => { if (!cancelled) setLoadingCatalog(false); });
     return () => {
       cancelled = true;
     };
-  }, [catalogWorkspace, label, loadCatalog]);
+  }, [catalogWorkspace, label, loadCatalog, memberKey, provider, refreshes]);
 
   useEffect(() => {
     if (!catalogOpen) return;
@@ -382,7 +415,7 @@ function RouterModelsSetting({
     const query = input.trim().toLowerCase();
     return catalogModelMatches(model, query);
   });
-  const typedModelId = normalizeTypedModelId(input, provider);
+  const typedModelId = memberKey ? null : normalizeTypedModelId(input, provider);
 
   const selectCatalogModel = (model: string) => {
     setInput("");
@@ -406,6 +439,11 @@ function RouterModelsSetting({
 
   return (
     <div className="min-w-0 space-y-3">
+      {loadCatalog && (
+        <TextButtonUI type="button" disabled={loadingCatalog} onClick={() => setRefreshes((count) => count + 1)}>
+          {loadingCatalog ? "Refreshing models…" : "Refresh models"}
+        </TextButtonUI>
+      )}
       {saving && (
         <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" />
       )}
@@ -440,7 +478,7 @@ function RouterModelsSetting({
               : {})}
             value={input}
             disabled={saving}
-            placeholder={`e.g. ${ROUTER_MODEL_ID[provider].example}`}
+            placeholder={memberKey ? "Search available models" : `e.g. ${ROUTER_MODEL_ID[provider].example}`}
             className={loadCatalog ? "pr-9" : undefined}
             onChange={(event) => {
               setInput(event.target.value);
@@ -481,7 +519,7 @@ function RouterModelsSetting({
                   selectCatalogModel(highlighted.id);
                   return;
                 }
-                add();
+                if (!memberKey) add();
               }
             }}
           />
@@ -511,6 +549,8 @@ function RouterModelsSetting({
             </button>
           )}
         </div>
+        {memberKey && !loadingCatalog && !error && catalog.length === 0 &&
+          <SettingsDescription>No models are available to your key under the current policy.</SettingsDescription>}
         {/* In normal flow below the field, not an absolute overlay: the
             provider modal's body is a scroll container, which cut off an
             upward list and would hide a downward one below its edge.

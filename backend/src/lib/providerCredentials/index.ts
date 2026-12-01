@@ -17,6 +17,7 @@ export {
     getOrganisationApiKeys,
     getUserExecutionApiKeys,
     memberKeyAllowed,
+    readMemberModelCredential,
     setUserApiKey,
 } from "./store";
 export type { ApiKeyProvider, ApiKeyStatus, ApiKeyOwner, PooledKeyStatus } from "./types";

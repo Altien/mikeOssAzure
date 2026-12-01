@@ -23,8 +23,6 @@ import {
 import { type ApiKeyState, type OrgPreferences } from "@/app/lib/mikeApi";
 import { mergeConfiguredModelOptions } from "@mike/client";
 import {
-  MODELS,
-  SETTINGS_MODELS,
   allRouterModelOptions,
   canonicalModelId,
   type ModelOption,
@@ -251,7 +249,6 @@ function ModelPreferencesView({
                 optimisticValues.titleModel ?? values?.titleModel ?? "",
               )}
               options={mergeConfiguredModelOptions(configuredModels, [
-                ...SETTINGS_MODELS,
                 ...selectedRouterOptions,
 
               ])}
@@ -275,7 +272,6 @@ function ModelPreferencesView({
                 optimisticValues.tabularModel ?? values?.tabularModel ?? "",
               )}
               options={mergeConfiguredModelOptions(configuredModels, [
-                ...MODELS,
                 ...selectedRouterOptions,
 
               ])}
@@ -302,7 +298,6 @@ function ModelPreferencesView({
                   "",
               )}
               options={mergeConfiguredModelOptions(configuredModels, [
-                ...SETTINGS_MODELS,
                 ...selectedRouterOptions,
 
               ])}
@@ -339,7 +334,6 @@ function ModelPreferencesView({
                 optimisticValues.subagentModel ?? values?.subagentModel ?? "",
               )}
               options={mergeConfiguredModelOptions(configuredModels, [
-                ...MODELS,
                 ...selectedRouterOptions,
 
               ])}

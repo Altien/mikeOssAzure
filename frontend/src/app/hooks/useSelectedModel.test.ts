@@ -20,10 +20,11 @@ const keys: ApiKeyState = {
     "azure-foundry": { configured: false, source: null },
     vertex: { configured: true, source: "user" },
     xai: { configured: false, source: null },
+    zai: { configured: false, source: null },
+    cohere: { configured: false, source: null },
     custom: { configured: false, source: null },
     courtlistener: { configured: false, source: null },
     kimi: { configured: false, source: null },
-    tokenjuice: { configured: false, source: null },
     meta: { configured: false, source: null },
     azure_openai: { configured: false, source: null },
     brave: { configured: false, source: null },
@@ -33,6 +34,7 @@ const keys: ApiKeyState = {
 
 const routerSelections = selectionsFromProfile({
     openRouterModels: ["openai/gpt-5.4"],
+    openaiModels: ["gpt-6-luna"],
 });
 
 describe("useSelectedModel", () => {

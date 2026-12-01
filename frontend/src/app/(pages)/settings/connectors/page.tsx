@@ -1,5 +1,7 @@
 "use client";
 
+import { MemberProviderKeys } from "@/app/components/settings/PersonalProviderKeys";
+
 import {
   useCallback,
   useEffect,
@@ -1330,6 +1332,7 @@ function WorkspaceConnectors({
 
   return (
     <div className="@container">
+      <MemberProviderKeys />
       <section aria-labelledby="installed-connectors-heading">
         <div className="mb-4 flex items-center justify-between gap-3">
           <SettingsHeading id="installed-connectors-heading">
