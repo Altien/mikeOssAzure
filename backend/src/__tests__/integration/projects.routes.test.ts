@@ -241,6 +241,7 @@ describe("projects.routes", () => {
                     p_scope: "shared", p_limit: 2, p_offset: 100,
                     p_search_term: "Matter", p_sort_key: "name", p_sort_direction: "asc",
                     p_practice: "Corporate", p_owner_user_id: "other", p_workspace: "personal",
+                    p_label_filters: {},
                     p_participating_only: true,
                 },
             }]);
@@ -495,6 +496,7 @@ describe("projects.routes", () => {
                 p_sort_direction: "asc",
                 p_practice: "Litigation",
                 p_owner_user_id: "u2",
+                p_label_filters: {},
             });
         });
 
@@ -648,7 +650,7 @@ describe("projects.routes", () => {
       ["/api/projects?view=summary", "get_project_summaries"],
       ["/api/projects/ids", "get_project_ids_overview"],
       ["/api/projects/filter-options", "get_project_filter_options"],
-    ])("calls %s without a workspace exactly as before", async (path, rpc) => {
+    ])("calls the RPC for %s without adding a workspace", async (path, rpc) => {
       const captured = captureRpcArgs();
       const res = await request(app)
         .get(path)
@@ -765,6 +767,7 @@ describe("projects.routes", () => {
       // The Creator filter shows each owner with their avatar.
       expect(res.body).toEqual({
         practices: ["Litigation"],
+        label_options: {},
         owners: [{
           value: "u1",
           label: "Me",
@@ -1687,6 +1690,109 @@ describe("projects.routes", () => {
     });
 
     // ── PATCH /projects/:projectId ───────────────────────────────────────
+    describe("project grouping labels", () => {
+        const labels = [{ dimension: "jurisdiction", value: "UK" }];
+
+        it("updates normalized labels and project settings in one RPC", async () => {
+            supabaseState.rpc = { data: [{ project_data: { id: "p1", name: "Renamed" }, labels }], error: null };
+            const res = await request(app).patch("/api/projects/p1").set(...AUTH)
+                .send({
+                    name: " Renamed ",
+                    labels: [{ dimension: "jurisdiction", value: " UK " }, ...labels, { dimension: "jurisdiction", value: "uk" }],
+                });
+
+            expect(res.status).toBe(200);
+            expect(res.body).toMatchObject({ id: "p1", name: "Renamed", labels });
+            expect(supabaseState.rpcCalls).toContainEqual({
+                fn: "set_project_labels",
+                args: {
+                    p_project_id: "p1",
+                    p_user_id: "u1",
+                    p_user_email: "u1@test.local",
+                    p_labels: [...labels, { dimension: "jurisdiction", value: "uk" }],
+                    p_project_updates: { name: "Renamed" },
+                },
+            });
+        });
+
+        it("rejects malformed labels without writing project settings", async () => {
+            const res = await request(app).patch("/api/projects/p1").set(...AUTH)
+                .send({ name: "Renamed", labels: [{ dimension: "jurisdiction", value: "" }] });
+
+            expect(res.status).toBe(400);
+            expect(supabaseState.operations).toEqual([]);
+        });
+
+        it("does not let a viewer replace a project's labels", async () => {
+            checkProjectAccess.mockResolvedValueOnce({
+                ok: true,
+                projectRole: "viewer",
+                project: { id: "p1", user_id: "u2", org_id: null },
+            });
+            const res = await request(app).patch("/api/projects/p1").set(...AUTH)
+                .send({ labels });
+
+            expect(res.status).toBe(403);
+            expect(supabaseState.rpcCalls).toEqual([]);
+        });
+
+        it("conceals an inaccessible project before replacing its labels", async () => {
+            checkProjectAccess.mockResolvedValueOnce({ ok: false });
+            const res = await request(app).patch("/api/projects/p1").set(...AUTH)
+                .send({ labels });
+
+            expect(res.status).toBe(404);
+            expect(supabaseState.rpcCalls).toEqual([]);
+        });
+
+        it("clears labels when the patch contains an empty array", async () => {
+            supabaseState.rpc = { data: [{ project_data: { id: "p1", name: "Existing" }, labels: [] }], error: null };
+            const res = await request(app).patch("/api/projects/p1").set(...AUTH)
+                .send({ labels: [] });
+
+            expect(res.status).toBe(200);
+            expect(res.body.labels).toEqual([]);
+            expect(supabaseState.rpcCalls).toContainEqual({
+                fn: "set_project_labels",
+                args: expect.objectContaining({ p_labels: [], p_project_updates: {} }),
+            });
+        });
+
+        it.each([
+            ["/api/projects", "get_projects_overview"],
+            ["/api/projects/ids", "get_project_ids_overview"],
+        ])("forwards the same grouping filters from %s", async (path, fn) => {
+            const res = await request(app)
+                .get(path + "?practice=Employment&jurisdiction=%20UK%20&work_type=Review")
+                .set(...AUTH);
+
+            expect(res.status).toBe(200);
+            expect(supabaseState.rpcCalls[0]).toEqual({
+                fn,
+                args: expect.objectContaining({
+                    p_practice: "Employment",
+                    p_label_filters: { jurisdiction: "UK", work_type: "Review" },
+                }),
+            });
+        });
+
+        it("returns options for grouping dimensions alongside existing filters", async () => {
+            supabaseState.rpc = { data: [{
+                practices: ["Employment"],
+                owners: [],
+                label_options: { jurisdiction: ["UK"], work_type: ["Review"] },
+            }], error: null };
+            const res = await request(app).get("/api/projects/filter-options").set(...AUTH);
+
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({
+                practices: ["Employment"],
+                owners: [],
+                label_options: { jurisdiction: ["UK"], work_type: ["Review"] },
+            });
+        });
+    });
+
     describe("PATCH /projects/:projectId", () => {
         it("rejects the retired shared_with input", async () => {
             const res = await request(app)

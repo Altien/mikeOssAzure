@@ -141,7 +141,7 @@ export function postgrestClaims(
     role,
     ...(tenant ? { [POSTGREST_TENANT_CLAIM]: tenant.tenantId } : {}),
     ...(tenant?.userId ? { sub: tenant.userId } : {}),
-    ...(tenant?.pooled && tenant.roles ? { app_roles: tenant.roles } : {}),
+    ...(tenant?.roles ? { app_roles: tenant.roles } : {}),
     iat,
     exp: iat + POSTGREST_JWT_TTL_SECONDS,
   };

@@ -20,6 +20,8 @@ export type ModelApiKeyField = {
 };
 
 export const MODEL_API_KEY_FIELDS: readonly ModelApiKeyField[] = [
+    // Listed first: the provider Altien sets up for every installation.
+    { provider: "meta", name: "Meta (Muse)", logo: "meta-color", label: "Meta (Muse)", noPersonalSwitch: true },
     { provider: "kimi", name: "Kimi K3", icon: Plug, label: "Kimi K3" },
     { provider: "azure_openai", name: "Azure OpenAI Chat Completions", logo: "azure-color", label: "Azure OpenAI Chat Completions" },
     {
@@ -52,6 +54,10 @@ export const MODEL_API_KEY_FIELDS: readonly ModelApiKeyField[] = [
         logo: "xai",
         label: "xAI API Key",
     },
+    { provider: "zai", name: "Z.ai (GLM)", logo: "zai", label: "Z.ai API Key" },
+    // The same key as DeepSeek web search, which keeps no per-user switch.
+    { provider: "deepseek", name: "DeepSeek", logo: "deepseek-color", label: "DeepSeek API Key", noPersonalSwitch: true },
+    { provider: "cohere", name: "Cohere", logo: "cohere-color", label: "Cohere API Key" },
     {
         provider: "bedrock",
         name: "Amazon Bedrock",
@@ -101,8 +107,6 @@ export const MODEL_API_KEY_FIELDS: readonly ModelApiKeyField[] = [
         icon: Plug,
         label: "OpenAI-compatible endpoint API Key",
     },
-    { provider: "tokenjuice", name: "TokenJuice", icon: Plug, label: "TokenJuice", noPersonalSwitch: true },
-    { provider: "meta", name: "Meta (Muse)", icon: Plug, label: "Meta (Muse)", noPersonalSwitch: true },
 ];
 
 /** A provider's logo, or a pulsing stand-in while its state is loading. */

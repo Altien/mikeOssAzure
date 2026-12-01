@@ -44,13 +44,13 @@ function tenantRow(row: Record<string, unknown>) {
 }
 
 const BYO_REFS = {
-  "tokenjuice-api-key": "tenant-t1-tj-key",
-  "tokenjuice-base-url": "tenant-t1-tj-url",
-  "tokenjuice-models": "tenant-t1-tj-models",
+  "meta-api-key": "tenant-t1-tj-key",
+  "meta-base-url": "tenant-t1-tj-url",
+  "meta-models": "tenant-t1-tj-models",
 };
 
 function send() {
-  return completeWithProvider({ model: "tokenjuice/juice-large", user: "hello" });
+  return completeWithProvider({ model: "meta/juice-large", user: "hello" });
 }
 
 describe("egress for administrator-entered providers", () => {
@@ -69,9 +69,9 @@ describe("egress for administrator-entered providers", () => {
     mocks.vault.set("tenant-t1-tj-key", "tenant-key");
     mocks.vault.set("tenant-t1-tj-url", "https://byo.example.test/v1");
     mocks.vault.set("tenant-t1-tj-models", "juice-large");
-    mocks.vault.set("tokenjuice-api-key", "org-key");
-    mocks.vault.set("tokenjuice-base-url", "https://10.0.0.5/v1");
-    mocks.vault.set("tokenjuice-models", "juice-large");
+    mocks.vault.set("meta-api-key", "org-key");
+    mocks.vault.set("meta-base-url", "https://10.0.0.5/v1");
+    mocks.vault.set("meta-models", "juice-large");
   });
 
   afterEach(() => {

@@ -7,12 +7,15 @@ import { createServerSupabase } from "./supabase";
 import { isSecretNotFound } from "./secretNotFound";
 
 export type TenantKeyMode = "platform" | "byo" | "hybrid";
+export type MemberKeyPolicy = "off" | "listed" | "any";
 export type TenantSettings = {
   key_mode: TenantKeyMode;
   tier: string | null;
   model_allowlist: string[] | null;
   /** Models a member may run on their own provider key; null or [] permits none. */
   member_key_models?: string[] | null;
+  member_key_policies?: Record<string, MemberKeyPolicy>;
+  install_member_key_models?: Record<string, string[]>;
   enabled_connectors: string[] | null;
   feature_flags: Record<string, boolean>;
   config: Record<string, string>;
@@ -21,18 +24,19 @@ export type TenantSettings = {
 const TTL_MS = 5 * 60 * 1000;
 const cache = new Map<string, { at: number; value: Promise<TenantSettings | null> }>();
 
-export async function getTenantSettings(): Promise<TenantSettings | null> {
+export async function getTenantSettings({ fresh = false } = {}): Promise<TenantSettings | null> {
   const tenantId = currentTenant()?.tenantId;
   if (!tenantId) return null; // /install, startup and platform work retain install config.
   const hit = cache.get(tenantId);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
+  if (!fresh && hit && Date.now() - hit.at < TTL_MS) return hit.value;
   const value = (async () => {
     const { data, error } = await createServerSupabase().from("tenant_settings")
-      .select("key_mode, tier, model_allowlist, member_key_models, enabled_connectors, feature_flags, config, secret_refs")
+      .select("key_mode, tier, model_allowlist, member_key_models, member_key_policies, install_member_key_models, enabled_connectors, feature_flags, config, secret_refs")
       .eq("tenant_id", tenantId).maybeSingle();
     if (error) throw new Error("Unable to read tenant configuration");
     return data as TenantSettings | null;
   })();
+  if (fresh) return value;
   const entry = { at: Date.now(), value };
   cache.set(tenantId, entry);
   void value.catch(() => { if (cache.get(tenantId) === entry) cache.delete(tenantId); });
@@ -86,6 +90,9 @@ const PROVIDER_SECRET_GROUPS: Record<string, readonly string[]> = {
   mistral: ["mistral-api-key"],
   kimi: ["moonshot-api-key"],
   xai: ["xai-api-key"],
+  zai: ["zai-api-key"],
+  deepseek: ["deepseek-search-api-key"],
+  cohere: ["cohere-api-key"],
   openrouter: ["openrouter-api-key"],
   vercel: ["ai-gateway-api-key", "vercel-ai-gateway-api-key"],
   "opencode-go": ["opencode-api-key"],
@@ -95,7 +102,6 @@ const PROVIDER_SECRET_GROUPS: Record<string, readonly string[]> = {
   "azure-foundry": ["azure-foundry-api-key", "azure-foundry-endpoint"],
   vertex: ["google-vertex-credentials-json", "google-vertex-location"],
   custom: ["custom-api-key", "custom-base-url"],
-  tokenjuice: ["tokenjuice-api-key", "tokenjuice-base-url", "tokenjuice-models"],
   meta: ["meta-api-key", "meta-base-url", "meta-models"],
 };
 

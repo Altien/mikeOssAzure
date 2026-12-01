@@ -46,7 +46,7 @@ export async function ensureDocumentAccess(
 > {
     const { data: doc, error } = await db
         .from("documents")
-        .select(opts.select ?? "id, user_id, project_id, org_id, workflow_id")
+        .select(opts.select ?? "id, user_id, project_id, org_id, workflow_id, archived_at")
         .eq("id", documentId)
         .single();
     if (error && error.code !== "PGRST116")

@@ -20,6 +20,15 @@ export type StoredObjectMetadata = {
   contentType: string | null;
 };
 
+export type TrustedUrlCopyOptions = {
+  expectedSize: number;
+  sha256: string;
+  contentType: string;
+  signal?: AbortSignal;
+  /** Opens the validated source with the caller's network policy for streaming stores. */
+  open?: (signal: AbortSignal) => Promise<Readable>;
+};
+
 export type StorageAdapter = {
   /** True when the backing service has all the configuration it needs. */
   readonly enabled: boolean;
@@ -81,6 +90,12 @@ export type StorageAdapter = {
    * at the store, or the adapter must reject; never silently ignore it.
    */
   copyFile(sourceKey: string, targetKey: string, sourceEtag?: string): Promise<void>;
+  /** Import verified content from an already validated immutable source URL. */
+  copyFileFromTrustedUrl?(
+    sourceUrl: URL,
+    targetKey: string,
+    options: TrustedUrlCopyOptions & { signal: AbortSignal },
+  ): Promise<void>;
   /**
    * Resolve when the object is gone, including when the store itself answers
    * that it never existed. Throw for anything else (auth, network, a 404

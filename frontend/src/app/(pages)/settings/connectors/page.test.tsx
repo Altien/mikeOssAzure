@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { captureRequestOwner } = vi.hoisted(() => ({ captureRequestOwner: vi.fn(() => () => true) }));
 vi.mock("@/app/hooks/useRequestOwner", () => ({ useRequestOwner: () => ({ capture: captureRequestOwner }) }));
+vi.mock("@/app/components/settings/PersonalProviderKeys", () => ({
+    MemberProviderKeys: () => null,
+}));
 import ConnectorsPage from "./page";
 import {
     MikeApiError,
@@ -12,6 +15,7 @@ import {
     deleteMcpConnector,
     disconnectGoogleDrive,
     getGoogleDriveStatus,
+    getDemoCatalogueSettings,
     getGoogleWorkspaceStatus,
     getMcpConnector,
     listMcpConnectors,
@@ -22,6 +26,7 @@ import {
     startGoogleDriveOAuth,
     startMcpConnectorOAuth,
     updateGoogleDriveSettings,
+    updateDemoCatalogueSettings,
     updateGoogleWorkspaceSettings,
     updateMcpConnector,
 } from "@/app/lib/mikeApi";
@@ -39,6 +44,11 @@ vi.mock("@/app/lib/mikeApi", async (importOriginal) => {
         refreshMcpConnectorTools: vi.fn(),
         startMcpConnectorOAuth: vi.fn(),
         getMcpConnector: vi.fn(),
+        getDemoCatalogueSettings: vi.fn(async () => ({
+            enabled: false, configured: false, managed: true,
+            canManage: false, canConfigure: false, baseUrl: null,
+        })),
+        updateDemoCatalogueSettings: vi.fn(),
         updateMcpConnector: vi.fn(),
         setMcpToolEnabled: vi.fn(),
         // Google answers "not connected" unless a test says otherwise: the
@@ -84,6 +94,22 @@ beforeEach(() => {
     workspaceState.activeOrganization = null;
     workspaceState.organizations = [];
     courtListener.workspaces = [];
+});
+
+it("enables the Harvey Labs examples connector for the active organisation", async () => {
+    workspaceState.workspaceId = "org-1";
+    workspaceState.activeOrganization = { id: "org-1", name: "Studio" };
+    const settings = {
+        enabled: false, configured: true, managed: true,
+        canManage: true, canConfigure: false, baseUrl: null,
+    };
+    vi.mocked(listMcpConnectors).mockResolvedValue([]);
+    vi.mocked(getDemoCatalogueSettings).mockResolvedValueOnce(settings);
+    vi.mocked(updateDemoCatalogueSettings).mockResolvedValueOnce({ ...settings, enabled: true });
+    render(<ConnectorsPage />);
+
+    fireEvent.click(await screen.findByRole("switch", { name: "Enable Harvey Labs examples" }));
+    expect(updateDemoCatalogueSettings).toHaveBeenCalledWith("org-1", { enabled: true }, expect.any(Function));
 });
 
 // CourtListener's state and dialog have their own tests; here a test sets

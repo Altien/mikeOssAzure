@@ -11,6 +11,11 @@ function project(count: number) {
         ids,
         tables: {
             projects: [{ id: "p1", name: "Matter", cm_number: null, created_at: stamp(0) }],
+            project_prompts: [
+                { id: "prompt-1", project_id: "p1", title: "Second", body: "Check renewal", position: 1, created_by: "u1", created_at: stamp(0), updated_at: stamp(1) },
+                { id: "prompt-2", project_id: "p1", title: "First", body: "Check expiry", position: 0, created_by: "u2", created_at: stamp(0), updated_at: stamp(2) },
+                { id: "prompt-3", project_id: "p2", title: "Different project", body: "Other instructions", position: 0, created_by: "u1", created_at: stamp(0), updated_at: stamp(3) },
+            ],
             memory_files: [{ id: "m1", scope: "project", project_id: "p1", enabled: true, epoch: 0, revision: 1, content: "# Memory", content_sha256: null, size_bytes: 8, status: "idle" }],
             // Inserted newest-first so the manifest's order is the sort's, not the table's.
             documents: ids.map((id, i) => ({ id, project_id: "p1", status: "ready", current_version_id: `${id}-v2`, created_at: stamp(i) })).reverse(),
@@ -33,6 +38,10 @@ describe("project export manifest", () => {
         expect(manifest.documents.every((d) => d.versions.map((v) => v.version_number).join() === "1,2")).toBe(true);
         expect(manifest.documents.every((d) => d.edits.length === 1)).toBe(true);
         expect(manifest.memory.markdown).toBe("# Memory");
+        expect(manifest.prompts).toMatchObject([
+            { id: "prompt-2", title: "First", body: "Check expiry", position: 0 },
+            { id: "prompt-1", title: "Second", body: "Check renewal", position: 1 },
+        ]);
         expect(Math.max(...fake.calls.flatMap((call) => call.inSizes))).toBeLessThanOrEqual(50);
         expect(Math.max(...fake.calls.map((call) => call.returned))).toBeLessThanOrEqual(7);
     });

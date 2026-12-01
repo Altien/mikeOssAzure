@@ -530,7 +530,7 @@ const ORGANISATION_CREDENTIALS: Record<
     { label: string; secretNames: readonly string[] }
 > = {
     brave: { label: "Brave Search", secretNames: ["brave-search-api-key"] },
-    deepseek: { label: "DeepSeek Search", secretNames: ["deepseek-search-api-key"] },
+    deepseek: { label: "DeepSeek (chat and web search)", secretNames: ["deepseek-search-api-key"] },
     tavily: { label: "Tavily", secretNames: ["tavily-api-key"] },
     claude: { label: "Anthropic", secretNames: ["anthropic-api-key"] },
     gemini: { label: "Gemini", secretNames: ["gemini-api-key"] },
@@ -549,8 +549,9 @@ const ORGANISATION_CREDENTIALS: Record<
     "azure-foundry": { label: "Azure AI Foundry", secretNames: ["azure-foundry-api-key", "azure-foundry-endpoint"] },
     vertex: { label: "Google Vertex AI", secretNames: ["google-vertex-credentials-json", "google-vertex-location"] },
     xai: { label: "xAI", secretNames: ["xai-api-key"] },
+    zai: { label: "Z.ai", secretNames: ["zai-api-key"] },
+    cohere: { label: "Cohere", secretNames: ["cohere-api-key"] },
     custom: { label: "OpenAI-compatible endpoint", secretNames: ["custom-api-key", "custom-base-url"] },
-    tokenjuice: { label: "TokenJuice", secretNames: ["tokenjuice-api-key", "tokenjuice-base-url", "tokenjuice-models"] },
     meta: { label: "Meta (Muse)", secretNames: ["meta-api-key", "meta-base-url", "meta-models"] },
     azure_openai: {
         label: "Azure OpenAI",
@@ -600,13 +601,6 @@ userRouter.put(
                     code: "organisation_api_key_required",
                     detail: organisationCredentialDetail(provider),
                 });
-            if (result.kind === "member_key_not_enabled") {
-                const label = ORGANISATION_CREDENTIALS[provider].label;
-                return void res.status(403).json({
-                    code: "member_key_not_enabled",
-                    detail: `Your organisation's administrators have not enabled personal keys for ${label}.`,
-                });
-            }
             if (result.kind === "member_key_storage_unavailable") {
                 console.error("[user-api-keys] member key not stored: Key Vault secret user-api-keys-encryption-key is missing or unreadable");
                 return void res.status(503).json({
@@ -633,7 +627,6 @@ userRouter.patch(
             isWebSearchBackend(provider) ||
             // set_user_provider_enabled (0108) has no such preference for
             // them; adding one would take a migration. Settings shows no switch.
-            provider === "tokenjuice" ||
             provider === "meta" ||
             typeof req.body?.enabled !== "boolean"
         ) {

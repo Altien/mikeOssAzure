@@ -1,12 +1,19 @@
 import { createRef } from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUserProfile } from "@/app/contexts/UserProfileContext";
 import {
+    createProjectPrompt,
+    deleteProjectPrompt,
+    importProjectPromptTask,
+    listProjectPrompts,
+    reorderProjectPrompts,
+    updateProjectPrompt,
     uploadProjectDocuments,
     uploadStandaloneDocuments,
 } from "@/app/lib/mikeApi";
+import type { ProjectPrompt } from "@mike/contracts";
 import type { Document } from "@/app/components/shared/types";
 import { ChatInput, type ChatInputHandle } from "./ChatInput";
 import { AssistantWorkflowModal } from "./AssistantWorkflowModal";
@@ -29,6 +36,13 @@ vi.mock("@/app/contexts/AuthContext", async (original) => ({
 
 vi.mock("@/app/lib/mikeApi", () => ({
     listWorkflows: vi.fn(async () => []),
+    listProjectPrompts: vi.fn(),
+    listPromptRubrics: vi.fn(async () => []),
+    createProjectPrompt: vi.fn(),
+    updateProjectPrompt: vi.fn(),
+    deleteProjectPrompt: vi.fn(),
+    importProjectPromptTask: vi.fn(),
+    reorderProjectPrompts: vi.fn(),
     uploadStandaloneDocument: vi.fn(),
     uploadProjectDocuments: vi.fn(),
     uploadStandaloneDocuments: vi.fn(),
@@ -72,9 +86,12 @@ class ResizeObserverMock {
     unobserve() {}
 }
 
-function mockProfile() {
+function mockProfile(lastSelectedChatModel?: string) {
     vi.mocked(useUserProfile).mockReturnValue({
         profile: {
+            lastSelectedChatModel,
+            // There is no built-in model list, so the chosen model must be a listed one.
+            openaiModels: ["gpt-6-luna"],
             openRouterModels: [],
             vercelModels: [],
             openCodeGoModels: [],
@@ -97,6 +114,17 @@ function renderInput(canSend: boolean | null, onSubmit = vi.fn()) {
     );
     return onSubmit;
 }
+
+const reviewPrompt: ProjectPrompt = {
+    id: "review-prompt",
+    projectId: "p1",
+    title: "Review agreement",
+    body: "Summarize the obligations.\nList key dates.",
+    position: 0,
+    createdBy: "u1",
+    createdAt: "2026-11-28T10:00:00.000Z",
+    updatedAt: "2026-11-28T11:00:00.000Z",
+};
 
 describe("ChatInput canSend gating", () => {
     beforeEach(() => {
@@ -121,6 +149,163 @@ describe("ChatInput canSend gating", () => {
         await user.click(screen.getByRole("button", { name: "Add to message" }));
         await user.click(screen.getByRole("menuitem", { name: "Playbooks" }));
         expect(vi.mocked(PlaybookPickerModal).mock.calls.at(-1)?.[0].open).toBe(true);
+    });
+
+    it("keeps the prompt library out of standalone chats", () => {
+        render(<ChatInput onSubmit={vi.fn()} onCancel={vi.fn()} isLoading={false} />);
+        expect(screen.queryByRole("button", { name: "Prompts" })).not.toBeInTheDocument();
+        expect(listProjectPrompts).not.toHaveBeenCalled();
+    });
+
+    it("inserts a prompt without sending and retains its version through draft edits", async () => {
+        const user = userEvent.setup();
+        mockProfile("gpt-6-luna");
+        vi.mocked(listProjectPrompts).mockResolvedValue([reviewPrompt]);
+        const onSubmit = renderInput(true);
+        const input = screen.getByRole("combobox");
+        fireEvent.change(input, { target: { value: "Use the attached agreement." } });
+
+        await user.click(screen.getByRole("button", { name: "Prompts" }));
+        await user.click(await screen.findByRole("button", { name: reviewPrompt.title }));
+        expect(input).toHaveValue(`Use the attached agreement.\n\n${reviewPrompt.body}`);
+        expect(onSubmit).not.toHaveBeenCalled();
+        await waitFor(() => expect(input).toHaveFocus());
+
+        const editedDraft = `Use the attached agreement.\n\n${reviewPrompt.body} Include renewal dates.`;
+        fireEvent.change(input, { target: { value: editedDraft } });
+        await user.click(screen.getByRole("button", { name: "Send message" }));
+        expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+            content: editedDraft,
+            promptId: reviewPrompt.id,
+            promptUpdatedAt: reviewPrompt.updatedAt,
+        }));
+        fireEvent.change(input, { target: { value: "Follow up." } });
+        await user.click(screen.getByRole("button", { name: "Send message" }));
+        expect(onSubmit.mock.lastCall?.[0]).not.toHaveProperty("promptId");
+    });
+
+    it("prefills a started demo prompt without sending it", async () => {
+        const user = userEvent.setup();
+        mockProfile("gpt-6-luna");
+        const ref = createRef<ChatInputHandle>();
+        const onSubmit = vi.fn();
+        render(<ChatInput ref={ref} projectId="p1" onSubmit={onSubmit} onCancel={vi.fn()} isLoading={false} />);
+
+        act(() => ref.current?.insertProjectPrompt(reviewPrompt));
+        expect(screen.getByRole("combobox")).toHaveValue(reviewPrompt.body);
+        expect(onSubmit).not.toHaveBeenCalled();
+        await user.click(screen.getByRole("button", { name: "Send message" }));
+        expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+            content: reviewPrompt.body,
+            promptId: reviewPrompt.id,
+            promptUpdatedAt: reviewPrompt.updatedAt,
+        }));
+    });
+
+    it.each(["", " \n "])("clears the selected prompt when the draft becomes empty (%j)", async (emptyDraft) => {
+        const user = userEvent.setup();
+        mockProfile("gpt-6-luna");
+        vi.mocked(listProjectPrompts).mockResolvedValue([reviewPrompt]);
+        const onSubmit = renderInput(true);
+
+        await user.click(screen.getByRole("button", { name: "Prompts" }));
+        await user.click(await screen.findByRole("button", { name: reviewPrompt.title }));
+        const input = screen.getByRole("combobox");
+        expect(input).toHaveValue(reviewPrompt.body);
+
+        fireEvent.change(input, { target: { value: emptyDraft } });
+        fireEvent.change(input, { target: { value: "New question." } });
+        await user.click(screen.getByRole("button", { name: "Send message" }));
+
+        expect(onSubmit).toHaveBeenCalledOnce();
+        expect(onSubmit.mock.lastCall?.[0]).toMatchObject({ content: "New question." });
+        expect(onSubmit.mock.lastCall?.[0]).not.toHaveProperty("promptId");
+    });
+
+    it("lets a read-only project chat add, edit, reorder and delete project prompts", async () => {
+        const user = userEvent.setup();
+        const drafted = { ...reviewPrompt, id: "timeline-prompt", title: "Prepare timeline", body: "List the dates.", position: 1 };
+        const edited = { ...drafted, body: "List dates in order." };
+        vi.mocked(listProjectPrompts).mockResolvedValue([reviewPrompt]);
+        vi.mocked(createProjectPrompt).mockResolvedValue(drafted);
+        vi.mocked(updateProjectPrompt).mockResolvedValue(edited);
+        vi.mocked(reorderProjectPrompts).mockResolvedValue([
+            { ...edited, position: 0 }, { ...reviewPrompt, position: 1 },
+        ]);
+        vi.mocked(deleteProjectPrompt).mockResolvedValue(undefined);
+        const onSubmit = renderInput(false);
+
+        await user.click(screen.getByRole("button", { name: "Prompts" }));
+        const menu = within(screen.getByRole("dialog", { name: "Project prompts" }));
+        expect(screen.getByRole("combobox")).toBeDisabled();
+        await user.click(await menu.findByRole("button", { name: "Add prompt" }));
+        fireEvent.change(menu.getByRole("textbox", { name: "Title" }), { target: { value: drafted.title } });
+        fireEvent.change(menu.getByRole("textbox", { name: "Prompt text" }), { target: { value: drafted.body } });
+        await user.click(menu.getByRole("button", { name: "Save prompt" }));
+        expect(createProjectPrompt).toHaveBeenCalledWith("p1", { title: drafted.title, body: drafted.body });
+
+        await user.click(await menu.findByRole("button", { name: `Edit ${drafted.title}` }));
+        const body = menu.getByRole("textbox", { name: "Prompt text" });
+        expect(body).toHaveValue(drafted.body);
+        fireEvent.change(body, { target: { value: edited.body } });
+        await user.click(menu.getByRole("button", { name: "Save prompt" }));
+        expect(updateProjectPrompt).toHaveBeenCalledWith("p1", drafted.id, { title: edited.title, body: edited.body });
+
+        await user.click(await menu.findByRole("button", { name: `Move ${drafted.title} up` }));
+        expect(reorderProjectPrompts).toHaveBeenCalledWith("p1", [drafted.id, reviewPrompt.id]);
+        const rows = menu.getAllByRole("listitem");
+        expect(rows[0]).toHaveTextContent(drafted.title);
+        expect(rows[1]).toHaveTextContent(reviewPrompt.title);
+        expect(menu.queryByRole("button", { name: reviewPrompt.title })).not.toBeInTheDocument();
+
+        await user.click(menu.getByRole("button", { name: `Delete ${drafted.title}` }));
+        await user.click(menu.getByRole("button", { name: "Delete prompt" }));
+        expect(deleteProjectPrompt).toHaveBeenCalledWith("p1", drafted.id);
+        expect(menu.getAllByRole("listitem")).toHaveLength(1);
+        expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it("keeps the draft sendable after its selected prompt is deleted", async () => {
+        const user = userEvent.setup();
+        mockProfile("gpt-6-luna");
+        vi.mocked(listProjectPrompts).mockResolvedValue([reviewPrompt]);
+        vi.mocked(deleteProjectPrompt).mockResolvedValue(undefined);
+        const onSubmit = renderInput(true);
+        const control = screen.getByRole("button", { name: "Prompts" });
+
+        await user.click(control);
+        await user.click(await screen.findByRole("button", { name: reviewPrompt.title }));
+        await waitFor(() => expect(screen.getByRole("combobox")).toHaveFocus());
+        await user.click(control);
+        await user.click(await screen.findByRole("button", { name: `Delete ${reviewPrompt.title}` }));
+        await user.click(screen.getByRole("button", { name: "Delete prompt" }));
+        await screen.findByText("No prompts yet.");
+        await user.keyboard("{Escape}");
+
+        expect(screen.getByRole("combobox")).toHaveValue(reviewPrompt.body);
+        await user.click(screen.getByRole("button", { name: "Send message" }));
+        expect(onSubmit).toHaveBeenCalledOnce();
+        expect(onSubmit.mock.lastCall?.[0]).not.toHaveProperty("promptId");
+    });
+
+    it("imports task JSON into the project prompt library without sending a chat message", async () => {
+        const user = userEvent.setup();
+        const onSubmit = renderInput(false);
+        const task = { title: reviewPrompt.title, instructions: reviewPrompt.body, criteria: [{ id: "C-001", title: "Dates", match_criteria: "Lists all dates." }] };
+        const file = new File([JSON.stringify(task)], "task.json", { type: "application/json" });
+        Object.defineProperty(file, "text", { value: async () => JSON.stringify(task) });
+        vi.mocked(listProjectPrompts).mockResolvedValue([]);
+        vi.mocked(importProjectPromptTask).mockResolvedValue({
+            prompt: reviewPrompt,
+            rubric: { id: "rubric", promptId: reviewPrompt.id, version: 1, criteria: [], createdBy: "u1", createdAt: reviewPrompt.createdAt },
+        });
+
+        await user.click(screen.getByRole("button", { name: "Prompts" }));
+        await user.click(await screen.findByRole("button", { name: "Import task" }));
+        fireEvent.change(screen.getByLabelText("Import task JSON"), { target: { files: [file] } });
+        expect(await screen.findByRole("button", { name: `Results for ${reviewPrompt.title}` })).toBeInTheDocument();
+        expect(importProjectPromptTask).toHaveBeenCalledWith("p1", task);
+        expect(onSubmit).not.toHaveBeenCalled();
     });
 
     it.each([false, true])("uploads files using the existing project setting (%s)", async (dropUploadsToProject) => {

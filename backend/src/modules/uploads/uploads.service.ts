@@ -14,3 +14,5 @@
 //                           siblings directly, like every other module)
 
 export { startUploadProcessingWorkers } from "./uploads.processing";
+export { uploadCatalogueSource } from "./uploads.serverSources";
+export { MAX_UPLOAD_SIZE_BYTES } from "./uploads.manifest";

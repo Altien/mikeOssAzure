@@ -10,7 +10,7 @@ import { createTextExtractionCache, type TextExtractionCache } from "../../lib/t
 
 import { ExtractionParseError } from "../../lib/extraction/failure";
 import { ExtractionBusyError, ExtractionLimitError } from "../../lib/extraction/isolated";
-import { downloadFile } from "../../lib/storage";
+import { isLinkedVersionPath, readVersionBytes, type DemoSource } from "../../lib/demoCatalogue/versionContent";
 import { attachActiveVersionPaths } from "../../lib/documentVersions";
 import { selectAllByKey, selectAllPages, selectInBatches } from "../../lib/batchedQuery";
 import { filterAccessibleDocumentIds } from "../../lib/access";
@@ -36,6 +36,8 @@ export type SourceDocument = {
     filename: string;
     file_type: string | null;
     storage_path?: string | null;
+    demo_source?: DemoSource | null;
+    size_bytes?: number | null;
     text_revision?: string | null;
     current_version_id?: string | null;
     project_id?: string | null;
@@ -47,6 +49,7 @@ export async function fetchSourceDocuments(
     db: Db,
     documentIds: string[],
     includeTextRevision = false,
+    includeDemoSource = false,
 ): Promise<SourceDocument[]> {
     if (documentIds.length === 0) return [];
     const data = await selectInBatches("source documents", documentIds, (batch) =>
@@ -64,7 +67,7 @@ export async function fetchSourceDocuments(
         filename?: string | null;
         file_type?: string | null;
     })[];
-    await attachActiveVersionPaths(db, docs, includeTextRevision);
+    await attachActiveVersionPaths(db, docs, includeTextRevision, includeDemoSource);
     const position = new Map(documentIds.map((id, index) => [id, index]));
     return docs
         .map((doc) => ({
@@ -215,7 +218,7 @@ export async function loadRowDocumentText(
 ): Promise<string> {
     const sourceIds =
         row.source_document_ids ?? (row.document_id ? [row.document_id] : []);
-    const docs = await fetchSourceDocuments(db, sourceIds, true);
+    const docs = await fetchSourceDocuments(db, sourceIds, true, true);
     const sections: string[] = [];
     for (const doc of docs) {
         const storagePath = doc.storage_path;
@@ -226,7 +229,11 @@ export async function loadRowDocumentText(
                     const stored = doc.current_version_id
                         ? await loadVersionTextState(db, doc.id, doc.current_version_id, storagePath) : null;
                     if (stored?.text != null) return cachedTextForModel(stored);
-                    const extract = () => extractDocumentMarkdown(() => downloadFile(storagePath), doc.file_type);
+                    const extract = () => extractDocumentMarkdown(() => readVersionBytes(db, {
+                        storage_path: storagePath,
+                        demo_source: doc.demo_source,
+                        size_bytes: doc.size_bytes,
+                    }), doc.file_type);
                     // Older callers without batched revision metadata still coalesce cold parses.
                     return !doc.text_revision && stored
                         ? textCache(JSON.stringify([doc.id, doc.current_version_id, stored.revision, storagePath]), extract)
@@ -236,6 +243,7 @@ export async function loadRowDocumentText(
                     ? await textCache(JSON.stringify([1, doc.id, doc.current_version_id, doc.text_revision, storagePath]), readSource)
                     : await readSource();
             } catch (error) {
+                if (isLinkedVersionPath(storagePath)) throw error;
                 // Do not ask the model to fill cells from a source we refused.
                 if (error instanceof ExtractionBusyError || error instanceof ExtractionLimitError || error instanceof ExtractionParseError) throw error;
                 // The row goes on with an empty source section; the

@@ -94,4 +94,55 @@ describe.skipIf(!adminUrl)("cp_models model catalogue (0203)", () => {
       (select count(*) from app.control_plane_gaps())::int as cp_gaps`);
     expect(rows[0]).toEqual({ cp_read: true, cp_table: false, app_read: false, rls_gaps: 0, cp_gaps: 0 });
   });
+
+  it("publishes a tenant refresh once per day unless the control plane requests another", async () => {
+    const tenant = "catalogue-test";
+    await db.query("select public.cp_upsert_tenant($1, 'Model catalogue test', null, null)", [tenant]);
+    await db.query("select public.cp_set_tenant_status($1, 'active')", [tenant]);
+    const request = async () => {
+      await db.query("begin");
+      try {
+        await db.query("set local role control_plane");
+        await db.query("select public.cp_request_model_refresh($1)", [tenant]);
+        await db.query("commit");
+      } catch (error) {
+        await db.query("rollback");
+        throw error;
+      }
+    };
+    const asWorker = async <T>(work: () => Promise<T>): Promise<T> => {
+      await db.query("set role service_role");
+      try { return await work(); }
+      finally { await db.query("reset role"); }
+    };
+    const claim = () => asWorker(async () => (await db.query<{ attempted_at: string | null }>(
+      "select public.claim_tenant_model_refresh($1)::text as attempted_at", [tenant],
+    )).rows[0].attempted_at);
+    const finish = (at: string | null, models: unknown[]) => asWorker(() =>
+      db.query("select public.finish_tenant_model_refresh($1, $2, $3)", [tenant, at, JSON.stringify(models)]));
+    const model = { provider: "openai", model_id: "openai/test-model", label: "Test model" };
+    await request();
+    const first = await claim();
+    expect(first).not.toBeNull();
+    expect(await claim()).toBeNull();
+    await request();
+    await finish(first, [model]);
+    const second = await claim();
+    expect(second).not.toBeNull();
+    expect(second).not.toEqual(first);
+    await finish(first, []);
+    await db.query("begin");
+    try {
+      await db.query("set local role control_plane");
+      const { rows } = await db.query("select provider, model_id, label from public.cp_tenant_models where tenant_id = $1", [tenant]);
+      expect(rows).toEqual([model]);
+      await db.query("savepoint denied");
+      expect(await code(db.query("select * from public.tenant_model_catalog"))).toBe("42501");
+      await db.query("rollback to savepoint denied");
+    } finally {
+      await db.query("rollback");
+    }
+    await finish(second, [model]);
+    expect(await claim()).toBeNull();
+  });
 });

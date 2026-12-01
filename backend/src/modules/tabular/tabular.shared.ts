@@ -120,8 +120,10 @@ function providerLabel(provider: Provider): string {
     if (provider === "azure-foundry") return "Azure AI Foundry";
     if (provider === "vertex") return "Google Vertex AI";
     if (provider === "xai") return "xAI";
+    if (provider === "zai") return "Z.ai";
+    if (provider === "deepseek") return "DeepSeek";
+    if (provider === "cohere") return "Cohere";
     if (provider === "custom") return "OpenAI-compatible endpoint";
-    if (provider === "tokenjuice") return "TokenJuice";
     if (provider === "meta") return "Meta (Muse)";
     if (provider === "openai-compatible") return "Configured endpoint";
     return "Gemini";
@@ -141,8 +143,10 @@ const SERVER_KEY_SECRETS: Record<Exclude<Provider, "azureOpenai" | "openai-compa
     "azure-foundry": "azure-foundry-api-key",
     vertex: "google-vertex-credentials-json",
     xai: "xai-api-key",
+    zai: "zai-api-key",
+    deepseek: "deepseek-search-api-key",
+    cohere: "cohere-api-key",
     custom: "custom-api-key",
-    tokenjuice: "tokenjuice-api-key",
     meta: "meta-api-key",
 };
 

@@ -1,4 +1,5 @@
 import { notifyTabularReviewsChanged } from "@/app/lib/tabularReviewChanges";
+import { PROJECT_LABEL_DIMENSIONS, PROJECT_LABEL_DIMENSION_KEYS, type ProjectLabelFilters } from "@/app/lib/projectLabelDimensions";
 import type { RouterProfileLists } from "@mike/client";
 import { BACKEND_REPORTING_OWNER } from "@mike/client";
 import type { Operation } from "@mike/client";
@@ -10,6 +11,23 @@ import type {
     OrgMemberHandover,
     OrgDepartureList,
     OrgDepartureResolution,
+    ProjectPrompt,
+    ProjectPromptInput,
+    PromptRubric,
+    PromptRubricSummary,
+    RubricCriterionInput,
+    Judgement,
+    JudgementDetail,
+    JudgementEligibility,
+    JudgementPreview,
+    ProjectLabel,
+    DemoCatalogueStatus,
+    DemoCatalogueSettings,
+    DemoCatalogueTaskPage,
+    DemoCatalogueTaskPreview,
+    DemoCatalogueStartStatus,
+    JudgementResultPage,
+    StartJudgementResult,
 } from "@mike/contracts";
 export type {
     AuditActor,
@@ -132,6 +150,8 @@ interface ServerMessage {
     files?: MessageFile[] | null;
     workflow?: { id: string; title: string } | null;
     playbook?: { id: string; title: string } | null;
+    prompt_id?: string | null;
+    prompt_updated_at?: string | null;
     citations?: Citation[] | null;
     created_at: string;
 }
@@ -315,7 +335,7 @@ export async function uploadFilesWithSession<T>(args: {
     });
 }
 
-async function apiBlobRequest(operation: Operation, path: string, isCurrentAccount?: () => boolean): Promise<{
+async function apiBlobRequest(operation: Operation, path: string, isCurrentAccount?: () => boolean, signal?: AbortSignal): Promise<{
     blob: Blob;
     filename: string | null;
 }> {
@@ -324,6 +344,7 @@ async function apiBlobRequest(operation: Operation, path: string, isCurrentAccou
     assertOwner();
     const response = await apiFetch(`${API_BASE}${path}`, {
         cache: "no-store",
+        signal,
         headers: {
             Accept: "application/json",
         },
@@ -509,6 +530,13 @@ export async function listProjects(options?: {
 // backend route decides whether to paginate based on whether any of these
 // query params are present. Participation pickers keep the full unpaginated
 // list when only the workspace filter is supplied.
+function appendProjectLabelFilters(params: URLSearchParams, filters?: ProjectLabelFilters) {
+    for (const dimension of PROJECT_LABEL_DIMENSION_KEYS) {
+        const value = filters?.[dimension];
+        if (value) params.set(PROJECT_LABEL_DIMENSIONS[dimension].queryKey, value);
+    }
+}
+
 export async function listProjectsPage(pagination?: {
     limit?: number;
     offset?: number;
@@ -524,6 +552,7 @@ export async function listProjectsPage(pagination?: {
         | "public"
         | "nonpublic";
     practice?: string;
+    labelFilters?: ProjectLabelFilters;
     ownerUserId?: string;
     workspace?: string;
     signal?: AbortSignal;
@@ -538,6 +567,7 @@ export async function listProjectsPage(pagination?: {
     if (pagination?.scope && pagination.scope !== "all")
         params.set("scope", pagination.scope);
     if (pagination?.practice) params.set("practice", pagination.practice);
+    appendProjectLabelFilters(params, pagination?.labelFilters);
     if (pagination?.ownerUserId)
         params.set("owner_user_id", pagination.ownerUserId);
     if (pagination?.workspace) params.set("workspace", pagination.workspace);
@@ -626,6 +656,7 @@ export async function listProjectIds(options?: {
         | "public"
         | "nonpublic";
     practice?: string;
+    labelFilters?: ProjectLabelFilters;
     ownerUserId?: string;
     workspace?: string;
     signal?: AbortSignal;
@@ -635,6 +666,7 @@ export async function listProjectIds(options?: {
     if (options?.scope && options.scope !== "all")
         params.set("scope", options.scope);
     if (options?.practice) params.set("practice", options.practice);
+    appendProjectLabelFilters(params, options?.labelFilters);
     if (options?.ownerUserId) params.set("owner_user_id", options.ownerUserId);
     if (options?.workspace) params.set("workspace", options.workspace);
 
@@ -646,6 +678,7 @@ export async function listProjectIds(options?: {
 
 export interface ProjectFilterOptions {
     practices: string[];
+    label_options?: Record<string, string[]>;
     owners: {
         value: string;
         label: string;
@@ -1077,6 +1110,14 @@ export async function updateUserProfile(payload: {
     azureFoundryModels?: string[];
     vertexModels?: string[];
     xaiModels?: string[];
+    claudeModels?: string[];
+    openaiModels?: string[];
+    geminiModels?: string[];
+    mistralModels?: string[];
+    kimiModels?: string[];
+    zaiModels?: string[];
+    deepseekModels?: string[];
+    cohereModels?: string[];
     customModels?: string[];
 }, isCurrentAccount?: () => boolean): Promise<UserProfile> {
     return apiRequest<UserProfile>("settings.profile", "/user/profile", {
@@ -1254,7 +1295,8 @@ export type ApiKeyProvider =
     | "vertex"
     | "xai"
     | "custom"
-    | "tokenjuice"
+    | "zai"
+    | "cohere"
     | "meta"
     | "azure_openai"
     | WebSearchBackend;
@@ -1281,8 +1323,11 @@ export type ApiKeyState = Record<
     }
 > & { modelAllowlist?: readonly string[] | null };
 
-/** Pooled mode only: per model provider, who supplies the key. */
+export type MemberKeyPolicy = "off" | "listed" | "any";
+
+/** The organisation's policy and whether this member has saved a key. */
 export type PooledKeyStatus = {
+    memberKeyPolicy?: MemberKeyPolicy;
     /** Models the member may run on their own key; empty when they may not set one. */
     memberKeyModels: string[];
     memberKeySet: boolean;
@@ -1333,54 +1378,77 @@ export async function getConfiguredModels(): Promise<ConfiguredModelOption[]> {
  * is listed with the key that organization's work runs on — how its admins
  * choose the models its key may run — and otherwise with the caller's own.
  */
-async function getProviderCatalog(
+export async function getProviderCatalog(
     provider: string,
     workspace?: string,
+    refresh = false,
 ): Promise<RouterCatalogModel[]> {
-    const query = workspace
-        ? `?workspace=${encodeURIComponent(workspace)}`
-        : "";
+    const params = new URLSearchParams();
+    if (workspace) params.set("workspace", workspace);
+    if (refresh) params.set("refresh", "true");
+    const query = params.size ? `?${params}` : "";
     const { models } = await apiRequest<{ models: RouterCatalogModel[] }>(
         "settings.keys", `/models/${provider}${query}`,
     );
     return models;
 }
 
+export async function getMemberProviderCatalog(provider: string, refresh = false): Promise<RouterCatalogModel[]> {
+    const { models } = await apiRequest<{ models: RouterCatalogModel[] }>(
+        "settings.keys", `/models/${provider}/member-catalogue${refresh ? "?refresh=true" : ""}`,
+    );
+    return models;
+}
+
+export async function saveMemberProviderModels(provider: string, models: string[]): Promise<void> {
+    await apiRequest("settings.keys", `/models/${provider}/member-models`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model_ids: models }),
+    });
+}
+
 export function getOpenRouterModels(
     workspace?: string,
+    refresh = false,
 ): Promise<RouterCatalogModel[]> {
-    return getProviderCatalog("openrouter", workspace);
+    return getProviderCatalog("openrouter", workspace, refresh);
 }
 
 export function getVercelModels(
     workspace?: string,
+    refresh = false,
 ): Promise<RouterCatalogModel[]> {
-    return getProviderCatalog("vercel", workspace);
+    return getProviderCatalog("vercel", workspace, refresh);
 }
 
 export function getBedrockModels(
     workspace?: string,
+    refresh = false,
 ): Promise<RouterCatalogModel[]> {
-    return getProviderCatalog("bedrock", workspace);
+    return getProviderCatalog("bedrock", workspace, refresh);
 }
 
 export function getXaiModels(
     workspace?: string,
+    refresh = false,
 ): Promise<RouterCatalogModel[]> {
-    return getProviderCatalog("xai", workspace);
+    return getProviderCatalog("xai", workspace, refresh);
 }
 
 /** Models reported by the user's own OpenAI-compatible endpoint. */
 export function getCustomEndpointModels(
     workspace?: string,
+    refresh = false,
 ): Promise<RouterCatalogModel[]> {
-    return getProviderCatalog("custom", workspace);
+    return getProviderCatalog("custom", workspace, refresh);
 }
 
 export function getOpenCodeGoModels(
     workspace?: string,
+    refresh = false,
 ): Promise<RouterCatalogModel[]> {
-    return getProviderCatalog("opencode-go", workspace);
+    return getProviderCatalog("opencode-go", workspace, refresh);
 }
 
 /**
@@ -1750,12 +1818,283 @@ export async function getProject(projectId: string): Promise<Project> {
     return apiRequest<Project>("projects.manage", `/projects/${projectId}`);
 }
 
+export async function listProjectPrompts(
+    projectId: string,
+    signal?: AbortSignal,
+): Promise<ProjectPrompt[]> {
+    const { prompts } = await apiRequest<{ prompts: ProjectPrompt[] }>(
+        "project_prompts.list", `/projects/${projectId}/prompts`, { signal },
+    );
+    return prompts;
+}
+
+export async function listPromptRubrics(projectId: string, signal?: AbortSignal) {
+    const { rubrics } = await apiRequest<{ rubrics: PromptRubricSummary[] }>(
+        "project_rubrics.list", `/projects/${projectId}/prompts/rubrics`, { signal },
+    );
+    return rubrics;
+}
+
+export async function getPromptRubric(projectId: string, promptId: string, signal?: AbortSignal) {
+    const { rubric } = await apiRequest<{ rubric: PromptRubric | null }>(
+        "project_rubrics.read", `/projects/${projectId}/prompts/${promptId}/rubric`, { signal },
+    );
+    return rubric;
+}
+
+export async function updatePromptRubric(
+    projectId: string,
+    promptId: string,
+    input: { baseVersion: number | null; criteria: RubricCriterionInput[] },
+) {
+    const { rubric } = await apiRequest<{ rubric: PromptRubric }>(
+        "project_rubrics.update", `/projects/${projectId}/prompts/${promptId}/rubric`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(input),
+        },
+    );
+    return rubric;
+}
+
+export function importProjectPromptTask(projectId: string, task: unknown) {
+    return apiRequest<{ prompt: ProjectPrompt; rubric: PromptRubric }>(
+        "project_rubrics.import", `/projects/${projectId}/prompts/import-task`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(task),
+        },
+    );
+}
+
+export async function getProjectJudgementEligibility(projectId: string, chatId: string, signal?: AbortSignal) {
+    const { replies } = await apiRequest<{ replies: JudgementEligibility[] }>(
+        "project_judgements.eligibility", `/projects/${projectId}/judgements/eligibility?${new URLSearchParams({ chatId })}`, { signal },
+    );
+    return replies;
+}
+
+export function previewJudgement(projectId: string, chatId: string, messageId: string, signal?: AbortSignal) {
+    return apiRequest<JudgementPreview>(
+        "project_judgements.preview", `/projects/${projectId}/judgements/preview?${new URLSearchParams({ chatId, messageId })}`, { signal },
+    );
+}
+
+export function startJudgement(
+    projectId: string, input: { chatId: string; messageId: string; rubricVersion: number; documentSetToken: string },
+) {
+    return apiRequest<StartJudgementResult>(
+        "project_judgements.start", `/projects/${projectId}/judgements`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(input),
+        },
+    );
+}
+
+export async function listPromptJudgements(projectId: string, promptId: string, signal?: AbortSignal) {
+    const { judgements } = await apiRequest<{ judgements: Judgement[] }>(
+        "project_judgements.list", `/projects/${projectId}/judgements?${new URLSearchParams({ promptId })}`, { signal },
+    );
+    return judgements;
+}
+
+export function getJudgement(projectId: string, judgementId: string, signal?: AbortSignal) {
+    return apiRequest<JudgementDetail>("project_judgements.read", `/projects/${projectId}/judgements/${judgementId}`, { signal });
+}
+
+export async function getJudgementStatus(projectId: string, judgementId: string, signal?: AbortSignal) {
+    const { judgement } = await apiRequest<{ judgement: Judgement }>(
+        "project_judgements.status", `/projects/${projectId}/judgements/${judgementId}/status`, { signal },
+    );
+    return judgement;
+}
+
+export function getJudgementResults(
+    projectId: string, judgementId: string, after: string, includeRubric: boolean, signal?: AbortSignal,
+) {
+    const query = new URLSearchParams({ after, ...(includeRubric ? { includeRubric: "true" } : {}) });
+    return apiRequest<JudgementResultPage>(
+        "project_judgements.results", `/projects/${projectId}/judgements/${judgementId}/results?${query}`, { signal },
+    );
+}
+
+export function cancelJudgement(projectId: string, judgementId: string) {
+    return apiRequest<{ judgement: Judgement }>(
+        "project_judgements.cancel", `/projects/${projectId}/judgements/${judgementId}/cancel?summary=true`, { method: "POST" },
+    );
+}
+
+export async function deleteJudgement(projectId: string, judgementId: string): Promise<void> {
+    await apiRequest("project_judgements.delete", `/projects/${projectId}/judgements/${judgementId}`, { method: "DELETE" });
+}
+
+export interface JudgeSettings {
+    judgeModel: string | null;
+    managed: boolean;
+}
+
+export function getJudgeSettings(signal?: AbortSignal) {
+    return apiRequest<JudgeSettings>("judge.settings", "/judge/settings", { signal });
+}
+
+export function updateJudgeSettings(judgeModel: string | null) {
+    return apiRequest<JudgeSettings>("judge.settings", "/judge/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ judgeModel }),
+    });
+}
+
+export interface DemoCatalogueSettingsUpdate {
+    enabled?: boolean;
+    baseUrl?: string | null;
+    readKey?: string | null;
+}
+
+export function getDemoCatalogueStatus(workspace: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ workspace });
+    return apiRequest<DemoCatalogueStatus>("demo_catalogue.status", `/demo-catalogue/status?${query}`, { signal });
+}
+
+export function getDemoCatalogueSettings(workspace: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ workspace });
+    return apiRequest<DemoCatalogueSettings>("demo_catalogue.settings", `/demo-catalogue/settings?${query}`, { signal });
+}
+
+export function updateDemoCatalogueSettings(
+    workspace: string,
+    update: DemoCatalogueSettingsUpdate,
+    isCurrentAccount?: () => boolean,
+) {
+    const query = new URLSearchParams({ workspace });
+    return apiRequest<DemoCatalogueSettings>("demo_catalogue.settings", `/demo-catalogue/settings?${query}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(update),
+    }, isCurrentAccount);
+}
+
+export function listDemoCatalogueTasks(
+    workspace: string,
+    options: {
+        search?: string;
+        practice_area?: string | null;
+        jurisdiction?: string | null;
+        work_type?: string | null;
+        offset?: number;
+        limit?: number;
+    },
+    signal?: AbortSignal,
+) {
+    const query = new URLSearchParams({ workspace });
+    if (options.search?.trim()) query.set("search", options.search.trim());
+    if (options.practice_area) query.set("practice_area", options.practice_area);
+    if (options.jurisdiction) query.set("jurisdiction", options.jurisdiction);
+    if (options.work_type) query.set("work_type", options.work_type);
+    if (options.offset) query.set("offset", String(options.offset));
+    if (options.limit) query.set("limit", String(options.limit));
+    return apiRequest<DemoCatalogueTaskPage>("demo_catalogue.list", `/demo-catalogue/tasks?${query}`, { signal });
+}
+
+function demoCatalogueTaskPath(taskId: string, taskVersion: number) {
+    return `/demo-catalogue/tasks/${encodeURIComponent(taskId)}/versions/${taskVersion}`;
+}
+
+export function getDemoCatalogueTask(workspace: string, taskId: string, taskVersion: number, signal?: AbortSignal) {
+    const query = new URLSearchParams({ workspace });
+    return apiRequest<DemoCatalogueTaskPreview>("demo_catalogue.preview", `${demoCatalogueTaskPath(taskId, taskVersion)}?${query}`, { signal });
+}
+
+export async function getDemoCatalogueDocument(
+    workspace: string,
+    taskId: string,
+    taskVersion: number,
+    documentId: string,
+    signal?: AbortSignal,
+) {
+    const query = new URLSearchParams({ workspace });
+    const { blob } = await apiBlobRequest(
+        "demo_catalogue.document",
+        `${demoCatalogueTaskPath(taskId, taskVersion)}/documents/${encodeURIComponent(documentId)}?${query}`,
+        undefined,
+        signal,
+    );
+    return blob;
+}
+
+export function startDemoCatalogueTask(
+    workspace: string,
+    taskId: string,
+    taskVersion: number,
+    isCurrentAccount?: () => boolean,
+) {
+    const query = new URLSearchParams({ workspace });
+    return apiRequest<DemoCatalogueStartStatus>(
+        "demo_catalogue.start", `${demoCatalogueTaskPath(taskId, taskVersion)}/start?${query}`, { method: "POST" }, isCurrentAccount,
+    );
+}
+
+export function getDemoCatalogueStartStatus(workspace: string, jobId: string, signal: AbortSignal) {
+    const query = new URLSearchParams({ workspace });
+    return apiRequest<DemoCatalogueStartStatus>("demo_catalogue.start_status",
+        `/demo-catalogue/start/${encodeURIComponent(jobId)}?${query}`, { signal });
+}
+
+export async function createProjectPrompt(
+    projectId: string,
+    input: ProjectPromptInput,
+): Promise<ProjectPrompt> {
+    const { prompt } = await apiRequest<{ prompt: ProjectPrompt }>(
+        "project_prompts.create", `/projects/${projectId}/prompts`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(input),
+        },
+    );
+    return prompt;
+}
+
+export async function updateProjectPrompt(
+    projectId: string,
+    promptId: string,
+    input: ProjectPromptInput,
+): Promise<ProjectPrompt> {
+    const { prompt } = await apiRequest<{ prompt: ProjectPrompt }>(
+        "project_prompts.update", `/projects/${projectId}/prompts/${promptId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(input),
+        },
+    );
+    return prompt;
+}
+
+export async function deleteProjectPrompt(projectId: string, promptId: string): Promise<void> {
+    await apiRequest("project_prompts.delete", `/projects/${projectId}/prompts/${promptId}`, { method: "DELETE" });
+}
+
+export async function reorderProjectPrompts(
+    projectId: string,
+    promptIds: string[],
+): Promise<ProjectPrompt[]> {
+    const { prompts } = await apiRequest<{ prompts: ProjectPrompt[] }>(
+        "project_prompts.reorder", `/projects/${projectId}/prompts/reorder`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ promptIds }),
+        },
+    );
+    return prompts;
+}
+
 export async function updateProject(
     projectId: string,
     payload: {
         name?: string;
         cm_number?: string;
         practice?: string | null;
+        labels?: ProjectLabel[];
         visibility?: ContentVisibility;
     },
 ): Promise<Project> {
@@ -2085,6 +2424,9 @@ export interface OrgApiKeySettings {
     /** Whether the caller may change any of this (owners and admins). */
     can_manage: boolean;
     can_manage_models: boolean;
+    can_manage_member_keys?: boolean;
+    member_key_policies?: Record<string, MemberKeyPolicy>;
+    member_key_models?: Record<string, string[]>;
 }
 
 export async function getOrgApiKeys(orgId: string): Promise<OrgApiKeySettings> {
@@ -2121,6 +2463,19 @@ export async function saveOrgRouterModels(
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ model_ids: modelIds }),
+        },
+    );
+}
+
+export async function saveInstallMemberKeyPolicy(
+    orgId: string, provider: ApiKeyProvider, mode: MemberKeyPolicy, modelIds?: string[],
+): Promise<OrgApiKeySettings> {
+    return apiRequest<OrgApiKeySettings>(
+        "organizations.manage", `/orgs/${orgId}/api-keys/${provider}/member-key-policy`,
+        {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode, model_ids: modelIds }),
         },
     );
 }
@@ -3044,7 +3399,7 @@ export async function resolveDocumentEdit(
 export async function getDocumentUrl(
     documentId: string,
     versionId?: string | null,
-): Promise<{ url: string; filename: string; version_id: string | null }> {
+): Promise<{ url: string; filename: string; version_id: string | null; authenticated_proxy?: boolean }> {
     const qs = versionId ? `?version_id=${encodeURIComponent(versionId)}` : "";
     return apiRequest("documents.directory", `/single-documents/${documentId}/url${qs}`);
 }
@@ -3166,6 +3521,8 @@ export async function getChat(
                 files: m.files ?? undefined,
                 workflow: m.workflow ?? undefined,
                 playbook: m.playbook ?? undefined,
+                ...(m.prompt_id ? { promptId: m.prompt_id } : {}),
+                ...(m.prompt_updated_at ? { promptUpdatedAt: m.prompt_updated_at } : {}),
             };
         }
         const events = Array.isArray(m.content)
@@ -3413,6 +3770,8 @@ export async function streamProjectChat(payload: {
     chat_id?: string;
     model?: string;
     reasoning?: Message["reasoning"];
+    promptId?: string;
+    promptUpdatedAt?: string;
     displayed_doc?: { filename: string; document_id: string };
     attached_documents?: { filename: string; document_id: string }[];
     ask_inputs_response?: AskInputsResponsePayload;

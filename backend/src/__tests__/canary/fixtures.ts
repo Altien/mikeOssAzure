@@ -8,6 +8,10 @@ import type { Client } from "pg";
 
 export const FIXTURE_KEYS = [
   "project",
+  "projectPrompt",
+  "projectChat",
+  "projectReply",
+  "judgement",
   "projectFolder",
   "document",
   "documentVersion",
@@ -86,6 +90,39 @@ export async function seedTenant(
     await run("insert into org_members (org_id, user_id, role) values ($1, $2, 'admin')", [ids.org, u]);
     await run("insert into org_invitations (id, org_id, email, invited_by) values ($1, $2, $3, $4)", [ids.orgInvitation, ids.org, granteeEmail, u]);
     await run("insert into projects (id, user_id, name) values ($1, $2, $3)", [ids.project, u, `${m} project`]);
+    await run(
+      "insert into project_prompts (id, project_id, title, body, position, created_by) values ($1, $2, $3, $4, 0, $5)",
+      [ids.projectPrompt, ids.project, `${m} prompt`, `${m} instructions`, u],
+    );
+    const rubric = randomUUID();
+    const criterion = randomUUID();
+    const question = randomUUID();
+    await run("insert into prompt_rubrics (id, project_id, prompt_id, version, created_by) values ($1,$2,$3,1,$4)",
+      [rubric, ids.project, ids.projectPrompt, u]);
+    await run("insert into rubric_criteria (id, rubric_id, title, pass_condition, position) values ($1,$2,$3,$4,0)",
+      [criterion, rubric, `${m} criterion`, `${m} pass condition`]);
+    await run("insert into chats (id, project_id, user_id, title) values ($1,$2,$3,$4)",
+      [ids.projectChat, ids.project, u, `${m} project chat`]);
+    await run(
+      `insert into chat_messages (id, chat_id, role, content, prompt_id, prompt_updated_at)
+       select $1, $2, 'user', to_jsonb($3::text), id, updated_at from project_prompts where id = $4`,
+      [question, ids.projectChat, `${m} question`, ids.projectPrompt],
+    );
+    await run(
+      `insert into chat_messages (id, chat_id, role, content, memory_input_message_id, answer_model)
+       values ($1,$2,'assistant',to_jsonb($3::text),$4,'canary-model')`,
+      [ids.projectReply, ids.projectChat, `${m} reply`, question],
+    );
+    await run(
+      `insert into judgements (id, project_id, chat_id, message_id, prompt_id, rubric_id, job_id, answer_model,
+        judge_model, status, started_by, reply_text, criteria_total, completed_at)
+       values ($1,$2,$3,$4,$5,$6,$7,'canary-model','canary-judge','completed',$8,$9,1,now())`,
+      [ids.judgement, ids.project, ids.projectChat, ids.projectReply, ids.projectPrompt, rubric, randomUUID(), u, `${m} reply`],
+    );
+    await run(
+      "insert into judgement_results (judgement_id, rubric_id, criterion_id, verdict, reasoning) values ($1,$2,$3,'pass',$4)",
+      [ids.judgement, rubric, criterion, `${m} reasoning`],
+    );
     await run("insert into project_subfolders (id, project_id, user_id, name) values ($1, $2, $3, $4)", [ids.projectFolder, ids.project, u, `${m} folder`]);
     await run("insert into project_access_grants (project_id, email, role) values ($1, $2, 'viewer')", [ids.project, granteeEmail]);
     await run("insert into documents (id, project_id, user_id, status) values ($1, $2, $3, 'ready')", [ids.document, ids.project, u]);

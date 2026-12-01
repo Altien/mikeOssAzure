@@ -44,6 +44,7 @@ const {
     assistantInsertGate: null as Promise<void> | null,
     // Fails this many assistant inserts before letting one through.
     assistantInsertFailures: 0,
+    projectPrompt: null as { id: string; updated_at: string } | null,
   },
 }));
 
@@ -87,7 +88,9 @@ function makeQuery(table: string) {
     return q;
   });
     q.single = vi.fn(() => Promise.resolve(result));
-    q.maybeSingle = vi.fn(() => Promise.resolve(result));
+    q.maybeSingle = vi.fn(() => Promise.resolve(table === "project_prompts"
+        ? { data: dbControl.projectPrompt, error: null }
+        : result));
   q.then = (
     resolve: (v: unknown) => unknown,
     reject?: (e: unknown) => unknown,
@@ -98,6 +101,9 @@ function makeQuery(table: string) {
         if (assistantInsert && dbControl.assistantInsertFailures > 0) {
           dbControl.assistantInsertFailures -= 1;
           return { data: null, error: { message: "insert failed" } };
+        }
+        if (table === "org_router_models") {
+          return { data: [{ router: "gemini", model_id: "gemini-3.8-flash" }], error: null };
         }
         return result;
       })
@@ -285,6 +291,7 @@ describe("POST /projects/:projectId/chat", () => {
     dbRpcCalls.length = 0;
     dbControl.assistantInsertGate = null;
     dbControl.assistantInsertFailures = 0;
+    dbControl.projectPrompt = null;
         buildMessages.mockReturnValue([]);
         buildProjectDocContext.mockResolvedValue({
             docIndex: {},
@@ -323,6 +330,47 @@ describe("POST /projects/:projectId/chat", () => {
         expect(res.body.detail).toBe("Project not found");
         // The guard fires before any LLM stream.
         expect(runLLMStream).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["current", "2026-11-28T12:05:00.000Z", "2026-11-28T12:05:00.000Z"],
+        ["stale", "2026-11-28T12:00:00.000Z", null],
+    ])("stores prompt provenance with a %s stamp on the edited user message only", async (_kind, promptUpdatedAt, savedStamp) => {
+        const promptId = "00000000-0000-4000-8000-000000000001";
+        dbControl.projectPrompt = { id: promptId, updated_at: "2026-11-28T12:05:00.000Z" };
+        const content = "Review this lease, focusing on the 2027 renewal terms.";
+
+        await request(app)
+            .post("/api/projects/p1/chat")
+            .set("Authorization", "Bearer test")
+            .send({ ...VALID_BODY, messages: [{ role: "user", content }], promptId, promptUpdatedAt })
+            .expect(200);
+
+        const messages = dbInserts.filter(({ table }) => table === "chat_messages").map(({ value }) => value);
+        expect(messages).toEqual([
+            expect.objectContaining({ role: "user", content, prompt_id: promptId, prompt_updated_at: savedStamp }),
+            expect.objectContaining({ role: "assistant" }),
+        ]);
+        expect(messages[1]).not.toHaveProperty("prompt_id");
+    });
+
+    it("sends the draft after its selected prompt is deleted", async () => {
+        await request(app)
+            .post("/api/projects/p1/chat")
+            .set("Authorization", "Bearer test")
+            .send({
+                ...VALID_BODY,
+                promptId: "00000000-0000-4000-8000-000000000001",
+                promptUpdatedAt: "2026-11-28T12:00:00.000Z",
+            })
+            .expect(200)
+            .expect("Content-Type", /text\/event-stream/);
+
+        expect(dbInserts).toContainEqual({
+            table: "chat_messages",
+            value: expect.objectContaining({ role: "user", prompt_id: null, prompt_updated_at: null }),
+        });
+        expect(runLLMStream).toHaveBeenCalledOnce();
     });
 
     it.each([
@@ -691,6 +739,7 @@ describe("POST /projects/:projectId/chat", () => {
     expect(assistantInsert?.value).toMatchObject({
       author_user_id: "u1",
       memory_input_message_id: inputMessageId,
+      answer_model: VALID_BODY.model,
     });
     expect(
       beginMemoryConversationTurn.mock.invocationCallOrder[0],

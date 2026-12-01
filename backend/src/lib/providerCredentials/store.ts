@@ -26,9 +26,12 @@ import { type ConnectorOwner, workspaceFilter } from "../connectorOwner";
 import crypto from "node:crypto";
 import { WEB_SEARCH_BACKENDS } from "../webSearch/settings";
 import { loadDeploymentSearchApiKeys } from "../webSearch/credentials";
-import { tenantHasProviderKey, tenantModelAllowlist } from "../tenantSettings";
+import { getTenantSettings, tenantHasProviderKey, tenantModelAllowlist } from "../tenantSettings";
 import { getTenancyMode } from "../tenancyMode";
-import { MEMBER_KEY_PROVIDERS, memberKeyModels } from "../llm/memberKeys";
+import { currentTenant } from "../tenantContext";
+import { getUserRouterModels } from "../routerModels";
+import { catalogAppModelId } from "../llm/models";
+import { isMemberKeyProvider, listedMemberModels, MEMBER_KEY_PROVIDERS, memberKeyPolicy } from "../llm/memberKeys";
 import { getConfig } from "../config";
 import { resolveSecret, resolveProviderSecret, resolveVercelApiKey } from "../envSecrets";
 import { createServerSupabase, type Db } from "../supabase";
@@ -47,9 +50,9 @@ export type {
     PooledKeyStatus,
 } from "./types";
 
-const POOLED_MODEL_PROVIDERS = ["claude", "gemini", "openai", "kimi", "mistral", "openrouter", "opencode-go", "vercel", "azure_openai", "bedrock", "azure", "azure-foundry", "vertex", "xai", "custom", "tokenjuice", "meta"] as const;
+const POOLED_MODEL_PROVIDERS = ["claude", "gemini", "openai", "kimi", "mistral", "openrouter", "opencode-go", "vercel", "azure_openai", "bedrock", "azure", "azure-foundry", "vertex", "xai", "zai", "deepseek", "cohere", "custom", "meta"] as const;
 
-const ORG_PROVIDERS = ["claude", "gemini", "openai", "kimi", "mistral", "openrouter", "opencode-go", "vercel", "courtlistener", "azure_openai", "bedrock", "azure", "azure-foundry", "vertex", "xai", "custom", "tokenjuice", "meta", ...WEB_SEARCH_BACKENDS] as const;
+const ORG_PROVIDERS = ["claude", "gemini", "openai", "kimi", "mistral", "openrouter", "opencode-go", "vercel", "courtlistener", "azure_openai", "bedrock", "azure", "azure-foundry", "vertex", "xai", "zai", "cohere", "custom", "meta", ...WEB_SEARCH_BACKENDS] as const;
 
 export function normalizeApiKeyProvider(value: unknown): ApiKeyProvider | null {
     return typeof value === "string" && (ORG_PROVIDERS as readonly string[]).includes(value)
@@ -69,18 +72,22 @@ export async function getUserApiKeyStatus(userId: string, db: Db = createServerS
     }
     const modelAllowlist = await tenantModelAllowlist();
     if (modelAllowlist !== null) status.modelAllowlist = modelAllowlist;
-    if (await getTenancyMode() === "pooled") {
-        const saved = await savedMemberKeyProviders(userId, db);
+    const governance = await getTenantSettings({ fresh: true });
+    const allowed = MEMBER_KEY_PROVIDERS.filter((provider) => memberKeyPolicy(provider, governance) !== "off");
+    if (allowed.length || await getTenancyMode() === "pooled") {
+        const saved = allowed.length ? await savedMemberKeyProviders(userId, db) : new Set<string>();
         status.pooledKeys = {};
         for (const provider of POOLED_MODEL_PROVIDERS) {
+            const memberPolicy = memberKeyPolicy(provider, governance);
             const entry: PooledKeyStatus = {
-                memberKeyModels: await memberKeyModels(provider),
-                memberKeySet: saved.has(provider),
-                organisationKey: await tenantHasProviderKey(provider),
+                memberKeyPolicy: memberPolicy,
+                memberKeyModels: memberPolicy === "listed" ? listedMemberModels(provider, governance) : [],
+                memberKeySet: memberPolicy !== "off" && saved.has(provider),
+                organisationKey: currentTenant()?.pooled ? await tenantHasProviderKey(provider) : status.sources[provider] === "env",
             };
             status.pooledKeys[provider] = entry;
             // A usable member key makes its listed models selectable.
-            if (entry.memberKeySet && entry.memberKeyModels.length && enabled[provider] !== false && !status[provider]) {
+            if (entry.memberKeySet && enabled[provider] !== false && !status[provider]) {
                 status[provider] = true;
                 status.sources[provider] = "user";
             }
@@ -96,29 +103,49 @@ async function savedMemberKeyProviders(userId: string, db: Db): Promise<Set<stri
     return new Set(((data ?? []) as { provider: string }[]).map((row) => row.provider));
 }
 
-/** A member key may be saved for this provider: at least one of its models is listed. */
+/** A member key may be saved only after the organisation opts in. */
 export async function memberKeyAllowed(provider: ApiKeyProvider): Promise<boolean> {
-    return (await memberKeyModels(provider)).length > 0;
+    return isMemberKeyProvider(provider) &&
+        memberKeyPolicy(provider, await getTenantSettings({ fresh: true })) !== "off";
 }
 
 /**
- * The member's own keys for providers with listed models, decrypted for the
+ * The member's own keys for approved providers, decrypted for the
  * call path only (llm/memberKeys.ts decides per model). Never logged.
  */
-async function getMemberApiKeys(userId: string, db: Db): Promise<Record<string, string>> {
-    const providers: string[] = [];
-    for (const provider of MEMBER_KEY_PROVIDERS) {
-        if ((await memberKeyModels(provider)).length) providers.push(provider);
-    }
+async function getMemberApiKeys(userId: string, db: Db): Promise<Pick<UserApiKeys, "memberKeys" | "memberModelSelections">> {
+    const settings = await getTenantSettings({ fresh: true });
+    const providers = MEMBER_KEY_PROVIDERS.filter((provider) => memberKeyPolicy(provider, settings) !== "off");
     if (!providers.length) return {};
     const { data, error } = await db.from("user_api_keys").select("provider, encrypted_key, iv, auth_tag")
         .eq("user_id", userId).in("provider", providers);
     if (error) throw error;
-    const keys: Record<string, string> = {};
-    for (const row of (data ?? []) as (EncryptedPayload & { provider: string })[]) {
-        keys[row.provider] = await decrypt(row);
-    }
-    return keys;
+    const entries = await Promise.all(((data ?? []) as (EncryptedPayload & { provider: string })[]).map(async (row) => {
+        const { provider, iv } = row;
+        if (!isMemberKeyProvider(provider)) return null;
+        const [key, models] = await Promise.all([
+            decrypt(row),
+            getUserRouterModels(userId, provider, db, { settings, versions: { [provider]: iv } }),
+        ]);
+        return { provider, key, models: models.map((id) => catalogAppModelId(provider, id)) };
+    }));
+    const valid = entries.filter((entry) => entry !== null);
+    return {
+        memberKeys: Object.fromEntries(valid.map(({ provider, key }) => [provider, key])),
+        memberModelSelections: Object.fromEntries(valid.map(({ provider, models }) => [provider, models])),
+    };
+}
+
+/** Read one approved personal credential for a server-side catalogue request. */
+export async function readMemberModelCredential(userId: string, provider: string, db: Db) {
+    if (!isMemberKeyProvider(provider)) return null;
+    const settings = await getTenantSettings({ fresh: true });
+    if (memberKeyPolicy(provider, settings) === "off") return null;
+    const { data, error } = await db.from("user_api_keys").select("encrypted_key, iv, auth_tag")
+        .eq("user_id", userId).eq("provider", provider).maybeSingle();
+    if (error) throw error;
+    if (!data) return null;
+    return { provider, settings, version: data.iv as string, key: await decrypt(data as EncryptedPayload) };
 }
 
 /**
@@ -147,8 +174,9 @@ export async function getOrganisationApiKeys(): Promise<UserApiKeys> {
         cloudVertex,
         vertexKey,
         xai,
+        zai,
+        cohere,
         custom,
-        tokenjuice,
         meta,
     ] = await Promise.all([
         resolveSecret("anthropic-api-key"),
@@ -172,8 +200,9 @@ export async function getOrganisationApiKeys(): Promise<UserApiKeys> {
         envVertexCredentials(),
         envVertexServiceAccountKey(),
         resolveProviderSecret("xai-api-key"),
+        resolveProviderSecret("zai-api-key"),
+        resolveProviderSecret("cohere-api-key"),
         envCustomEndpointCredentials(),
-        resolveManagedProvider("tokenjuice"),
         resolveManagedProvider("meta"),
     ]);
 
@@ -193,11 +222,11 @@ export async function getOrganisationApiKeys(): Promise<UserApiKeys> {
         "azure-foundry": cloudFoundry?.apiKey ?? null,
         vertex: cloudVertex ? vertexKey : null,
         xai: xai || null,
+        zai: zai || null,
+        cohere: cohere || null,
         custom: custom?.apiKey ?? null,
-        tokenjuice: tokenjuice.ok ? tokenjuice.apiKey : null,
         meta: meta.ok ? meta.apiKey : null,
         providerSettings: {
-            tokenjuice: tokenjuice.ok ? { models: tokenjuice.models } : null,
             meta: meta.ok ? { models: meta.models } : null,
             bedrock: cloudBedrock ? { region: cloudBedrock.region } : null,
             azure: cloudAzure ? { endpoint: cloudAzure.endpoint } : null,
@@ -496,8 +525,9 @@ export async function getConfiguredProviders(
         "azure-foundry": false,
         vertex: false,
         xai: false,
+        zai: false,
+        cohere: false,
         custom: false,
-        tokenjuice: false,
         meta: false,
     };
     for (const row of (rows ?? []) as { provider: ApiKeyProvider }[]) {
@@ -607,7 +637,7 @@ async function settingsWithinTenantAllowlist(settings: ProviderSettings): Promis
         const current = settings[provider];
         return current && { models: current.models.filter((name) => allowed.includes(`${provider}/${name}`)) };
     };
-    return { ...settings, tokenjuice: within("tokenjuice"), meta: within("meta") };
+    return { ...settings, meta: within("meta") };
 }
 
 export async function getApiKeyStatusFor(owner: ApiKeyOwner, db: Db = createServerSupabase()): Promise<ApiKeyStatus> {
@@ -644,8 +674,7 @@ export async function getEffectiveApiKeys(userId: string, orgId?: string | null,
     else delete keySources.courtlistener;
     // CourtListener now has its own workspace switch; other provider masks remain.
     keys.disabledProviders = (keys.disabledProviders ?? []).filter((provider) => provider !== "courtlistener");
-    if (await getTenancyMode() === "pooled") keys.memberKeys = await getMemberApiKeys(userId, db);
-    return keys;
+    return { ...keys, ...await getMemberApiKeys(userId, db) };
 }
 
 // Upstream divergence (sync-log: 18035cf6): workspace enable rows only; deployment credentials remain managed.

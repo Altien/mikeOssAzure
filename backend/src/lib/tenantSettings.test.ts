@@ -9,7 +9,7 @@ import { flushConfigCache } from "./config";
 import { runWithTenant } from "./tenantContext";
 import {
   assertTenantModelAllowed, flushTenantSettingsCache, getTenantConfig,
-  getTenantSettings, resolveTenantSecret, type TenantSettings,
+  getTenantSettings, resolveTenantSecret, tenantHasProviderKey, tenantSuppliesProvider, type TenantSettings,
 } from "./tenantSettings";
 import { resolveProviderSecret, resolveSecret } from "./envSecrets";
 import { getOrganisationApiKeys, getUserApiKeyStatus } from "./providerCredentials/store";
@@ -79,7 +79,6 @@ describe("tenant configuration", () => {
   });
 
   it.each([
-    "tokenjuice-api-key", "tokenjuice-base-url", "tokenjuice-models",
     "meta-api-key", "meta-base-url", "meta-models",
   ])("keeps the platform's %s from a BYO tenant", async (name) => {
     secrets.set(name, "platform-value");
@@ -131,6 +130,18 @@ describe("tenant configuration", () => {
     expect(await asTenant("b", () => resolveProviderSecret("openai-api-key"))).toBe("");
     rows.set("bad", settings({ key_mode: "byo", secret_refs: { "openai-api-key": "tenant-b-openai-api-key" } }));
     await expect(asTenant("bad", () => resolveProviderSecret("openai-api-key"))).rejects.toThrow("Invalid tenant credential reference");
+  });
+
+  it("uses the tenant's DeepSeek key for model calls in hybrid mode", async () => {
+    const ref = "tenant-a-deepseek-search-api-key";
+    rows.set("a", settings({ key_mode: "hybrid", secret_refs: { "deepseek-search-api-key": ref } }));
+    secrets.set(ref, "tenant-deepseek");
+
+    await asTenant("a", async () => {
+      expect((await getOrganisationApiKeys()).deepseek).toBe("tenant-deepseek");
+      expect(await tenantHasProviderKey("deepseek")).toBe(true);
+      expect(await tenantSuppliesProvider("deepseek")).toBe(true);
+    });
   });
 
   // Merge into main: main's web-search keys are provider secrets too.
@@ -216,7 +227,7 @@ describe("tenant configuration", () => {
   });
 
   it("uses a member's key only for a listed model, and meters calls on a tenant or member key as BYO", async () => {
-    rows.set("m", settings({ key_mode: "hybrid", member_key_models: ["gpt-6-luna"],
+    rows.set("m", settings({ key_mode: "hybrid", member_key_models: ["gpt-6-luna"], member_key_policies: { openai: "listed" },
       secret_refs: { "openai-api-key": "tenant-m-openai-api-key" } }));
     secrets.set("tenant-m-openai-api-key", "tenant-openai");
     rows.set("p", settings({ member_key_models: ["gpt-6-luna"] }));
@@ -228,7 +239,7 @@ describe("tenant configuration", () => {
     vi.stubGlobal("fetch", fetchMock);
     const usage: LlmUsageEvent[] = [];
     setLlmUsageSink(async (event) => { usage.push(event); });
-    const apiKeys = { openai: "caller-key", memberKeys: { openai: "member-key" } };
+    const apiKeys = { openai: "caller-key", memberKeys: { openai: "member-key" }, memberModelSelections: { openai: ["gpt-6-luna"] } };
     await asTenant("m", async () => {
       await completeWithProvider({ model: "gpt-6-luna", user: "Hi", apiKeys });
       await completeWithProvider({ model: "gpt-6-astra", user: "Hi", apiKeys });

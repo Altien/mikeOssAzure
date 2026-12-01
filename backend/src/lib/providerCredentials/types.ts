@@ -1,9 +1,10 @@
 import type { ProviderSettings } from "../llm";
 import type { WebSearchBackend } from "../webSearch/settings";
+import type { MemberKeyPolicy } from "../tenantSettings";
 
 // Upstream divergence (sync-log: 877f4598): upstream extracted these types
 // from the per-user key store. Dev keeps its own provider set (kimi,
-// tokenjuice, meta, azure_openai) and the pooled-tenancy status fields.
+// meta, azure_openai) and the pooled-tenancy status fields.
 //
 // `openrouter` and `courtlistener` added with upstream 44e868e
 // (CourtListener integration). Unlike upstream, their org-level
@@ -25,7 +26,8 @@ export type ApiKeyProvider =
     | "vertex"
     | "xai"
     | "custom"
-    | "tokenjuice"
+    | "zai"
+    | "cohere"
     | "meta"
     | "azure_openai"
     | WebSearchBackend;
@@ -44,11 +46,12 @@ export type ApiKeyStatus = Record<ApiKeyProvider, boolean> & {
     settings: ProviderSettings;
     /** Tenant-level model allowlist (multi-tenant tenant settings); absent when unrestricted. */
     modelAllowlist?: readonly string[] | null;
-    /** Pooled mode only: per model provider, who supplies the key. */
+    /** Per-provider key ownership and member policy, when applicable. */
     pooledKeys?: Partial<Record<ApiKeyProvider, PooledKeyStatus>>;
 };
 
 export type PooledKeyStatus = {
+    memberKeyPolicy: MemberKeyPolicy;
     /** Models the member may run on their own key; empty when they may not set one. */
     memberKeyModels: string[];
     /** The member has saved their own key. */

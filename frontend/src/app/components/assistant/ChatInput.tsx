@@ -17,7 +17,9 @@ import {
     Waypoints,
     X,
 } from "lucide-react";
+import type { ProjectPrompt } from "@mike/contracts";
 import { AddDocButton } from "./AddDocButton";
+import { ProjectPromptsMenu } from "./ProjectPromptsMenu";
 import { PlaybookPickerModal } from "../playbooks/PlaybookPickerModal";
 import {
     PlaybookPillUI,
@@ -79,6 +81,7 @@ import { useConfiguredModels } from "@/app/hooks/useConfiguredModels";
 export interface ChatInputHandle {
     addDoc: (doc: Document) => void;
     addFiles: (files: File[]) => void;
+    insertProjectPrompt: (prompt: Pick<ProjectPrompt, "id" | "body" | "updatedAt">) => void;
     /** Quotes a passage of an assistant response above the next message. */
     addExcerpt: (excerpt: MessageExcerpt) => void;
     startWorkflow: (
@@ -188,6 +191,7 @@ function ChatInputForChatImpl(
     // names whichever one is missing.
     const composerOpen = canSend === true && !chatLoading;
     const [value, setValue] = useState("");
+    const [selectedPrompt, setSelectedPrompt] = useState<Pick<ProjectPrompt, "id" | "updatedAt"> | null>(null);
     const [attachedDocs, setAttachedDocs] = useState<Document[]>([]);
     const [excerpts, setExcerpts] = useState<MessageExcerpt[]>([]);
     const [openExcerpt, setOpenExcerpt] = useState<MessageExcerpt | null>(
@@ -319,7 +323,7 @@ function ChatInputForChatImpl(
         !!chatKey &&
         (chatModel === undefined || chatReasoningLevel === undefined);
 
-    const slashQuery = slashCommandQuery(value);
+    const slashQuery = selectedPrompt ? null : slashCommandQuery(value);
     const matchingWorkflows = matchingSlashWorkflows(
         slashWorkflows ?? [],
         slashQuery,
@@ -508,6 +512,7 @@ function ChatInputForChatImpl(
         addFiles: (files: File[]) => {
             void handleDroppedFiles(files);
         },
+        insertProjectPrompt,
         addExcerpt: (excerpt: MessageExcerpt) => {
             if (!composerOpen) return;
             setExcerpts((prev) =>
@@ -525,7 +530,10 @@ function ChatInputForChatImpl(
         },
         startWorkflow: (workflow, prompt) => {
             setSelectedWorkflow(workflow);
-            if (prompt !== undefined) setValue(prompt);
+            if (prompt !== undefined) {
+                setValue(prompt);
+                setSelectedPrompt(null);
+            }
             requestAnimationFrame(() => textareaRef.current?.focus());
         },
         startWorkflowDocumentSelection: (workflow, prompt, options) => {
@@ -533,6 +541,7 @@ function ChatInputForChatImpl(
             setDocSelectorInitialTab(options?.initialDocumentTab ?? "files");
             if (prompt !== undefined) {
                 setValue(prompt);
+                setSelectedPrompt(null);
                 requestAnimationFrame(() => {
                     if (!textareaRef.current) return;
                     textareaRef.current.style.height = "auto";
@@ -589,10 +598,25 @@ function ChatInputForChatImpl(
 
     const updateInput = (el: HTMLTextAreaElement) => {
         setValue(el.value);
+        if (!el.value.trim()) setSelectedPrompt(null);
         setActiveSlashIndex(0);
         setSlashMenuDismissed(false);
         el.style.height = "auto";
         el.style.height = `${el.scrollHeight}px`;
+    };
+
+    const insertProjectPrompt = (prompt: Pick<ProjectPrompt, "id" | "body" | "updatedAt">) => {
+        if (!composerOpen) return;
+        setSelectedPrompt({ id: prompt.id, updatedAt: prompt.updatedAt });
+        setValue((draft) => draft.trim() ? `${draft}\n\n${prompt.body}` : prompt.body);
+        requestAnimationFrame(() => {
+            const textarea = textareaRef.current;
+            if (!textarea) return;
+            textarea.style.height = "auto";
+            textarea.style.height = `${textarea.scrollHeight}px`;
+            textarea.focus();
+            textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+        });
     };
 
     const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -630,6 +654,7 @@ function ChatInputForChatImpl(
             return;
         }
         setValue("");
+        setSelectedPrompt(null);
         if (textareaRef.current) {
             textareaRef.current.style.height = "auto";
         }
@@ -655,6 +680,7 @@ function ChatInputForChatImpl(
             files: files.length > 0 ? files : undefined,
             workflow: workflow ?? undefined,
             playbook: selectedPlaybook ?? undefined,
+            ...(selectedPrompt ? { promptId: selectedPrompt.id, promptUpdatedAt: selectedPrompt.updatedAt } : {}),
             model,
             reasoning: reasoningLevel,
         });
@@ -902,6 +928,15 @@ function ChatInputForChatImpl(
                                     }
                                 />
                             )}
+                            {projectId && (
+                                <ProjectPromptsMenu
+                                    projectId={projectId}
+                                    onInsert={composerOpen ? insertProjectPrompt : undefined}
+                                    onDelete={(promptId) => {
+                                        setSelectedPrompt((selected) => selected?.id === promptId ? null : selected);
+                                    }}
+                                />
+                            )}
                         </div>
 
                         <div className="flex items-center gap-1">
@@ -1058,7 +1093,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput(
     const identity = useWorkspaceIdentity();
     return (
         <ChatInputForChat
-            key={`${identity}:${props.chatKey ?? "new-chat"}`}
+            key={`${identity}:${props.projectId ?? "standalone"}:${props.chatKey ?? "new-chat"}`}
             {...props}
             ref={ref}
         />

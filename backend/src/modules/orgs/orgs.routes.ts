@@ -48,6 +48,7 @@ import {
     saveOrgLogo,
     removeOrgLogo,
     saveOrgRouterModels,
+    saveInstallMemberKeyPolicy,
     normalizeOrgRouterSlug,
     listDepartureArchives,
     listDepartures,
@@ -459,6 +460,7 @@ orgsRouter.get("/:orgId/api-keys", requireOrgAuth, asyncRoute(async (req, res) =
     const result = await getOrgApiKeySettings(db, {
         userId: res.locals.userId as string,
         orgId: req.params.orgId,
+        installAdmin: res.locals.principal?.roles?.includes("TenantAdmin") === true,
     });
     if (!result.ok) return sendOrgFailure(res, result);
     res.json(result.settings);
@@ -532,11 +534,25 @@ orgsRouter.put(
             orgId: req.params.orgId,
             provider,
             modelIds: req.body?.model_ids,
+            installAdmin: res.locals.principal?.roles?.includes("TenantAdmin") === true,
         });
         if (!result.ok) return sendOrgFailure(res, result);
         res.json(result.settings);
     }),
 );
+
+orgsRouter.put("/:orgId/api-keys/:provider/member-key-policy", requireOrgAuth, asyncRoute(async (req, res) => {
+    const result = await saveInstallMemberKeyPolicy(createServerSupabase(), {
+        actorId: res.locals.userId as string,
+        orgId: req.params.orgId,
+        installAdmin: res.locals.principal?.roles?.includes("TenantAdmin") === true,
+        provider: req.params.provider,
+        mode: req.body?.mode,
+        modelIds: req.body?.model_ids,
+    });
+    if (!result.ok) return sendOrgFailure(res, result);
+    res.json(result.settings);
+}));
 
 // PUT /orgs/:orgId/api-keys/:provider — save, replace or (with no key and
 // no settings) remove the organization's key (owner or admin).

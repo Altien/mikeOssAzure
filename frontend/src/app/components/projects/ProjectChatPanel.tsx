@@ -16,7 +16,7 @@ import {
 import { useRouter } from "next/navigation";
 import { Brain, MessageSquare, Pencil, Trash2, X } from "lucide-react";
 import { findPendingAskInput } from "@/app/lib/pendingAskInput";
-import { deleteChat } from "@/app/lib/mikeApi";
+import { deleteChat, listProjectPrompts } from "@/app/lib/mikeApi";
 import { loadAssistantChat } from "@/app/lib/assistantTurns";
 import {
     sortChatsByActivity,
@@ -40,6 +40,12 @@ import {
     type ChatInputHandle,
 } from "@/app/components/assistant/ChatInput";
 import { ChatInputPrompt } from "@/app/components/assistant/ChatInputPrompt";
+import { JudgementDialog, type JudgementTarget } from "@/app/components/judgements/JudgementDialog";
+import {
+    JudgementReplyAction,
+    notifyProjectJudgementsChanged,
+    useProjectJudgementEligibility,
+} from "@/app/components/judgements/projectJudgementEligibility";
 import { ResponseSelectionMenuUI, MikeIcon } from "@mike/ui";
 import { ChatPanelHeader } from "@/app/components/shared/ChatPanelHeader";
 import { HeaderActionsMenu } from "@/app/components/shared/HeaderActionsMenu";
@@ -58,7 +64,7 @@ import type {
 import { can, roleFromLoaded } from "@/app/lib/permissions";
 import { LIQUID_GLASS_FLAT_CLASS } from "@/app/components/ui/liquid-surface";
 import { cn } from "@/app/lib/utils";
-import { userFacingApiError } from "@/app/lib/userFacingError";
+import { notifyError, userFacingApiError } from "@/app/lib/userFacingError";
 import {
     ChatSkillChip,
     ChatSkillUpgradeBanner,
@@ -270,6 +276,7 @@ export function ProjectChatPanel({
     const editingChatTitle =
         chatTitleEdit?.chatId === activeChatId ? chatTitleEdit : null;
     const [chatLoaded, setChatLoaded] = useState(false);
+    const [judgementTarget, setJudgementTarget] = useState<JudgementTarget | null>(null);
     const [deletingChat, setDeletingChat] = useState(false);
     const [composerResetKey, setComposerResetKey] = useState(0);
     const [chatDragOver, setChatDragOver] = useState(false);
@@ -322,6 +329,19 @@ export function ProjectChatPanel({
         projectId,
         tracksCurrentChat: !isSideChat,
     });
+    const latestReplyId = isResponseLoading ? undefined : messages.findLast((message) => message.role === "assistant")?.id;
+    const eligibleReplies = useProjectJudgementEligibility({
+        projectId,
+        chatId: activeChatId,
+        latestReplyId,
+        hasPrompt: chatLoaded && messages.some((message) => message.role === "user" && !!message.promptId),
+    });
+    const judgementActions = useMemo(() => new Map(
+        activeChatId ? [...eligibleReplies].map(([messageId, reply]) => [
+            messageId,
+            <JudgementReplyAction chatId={activeChatId} reply={reply} onOpen={setJudgementTarget} />,
+        ]) : [],
+    ), [activeChatId, eligibleReplies]);
     // The model is what we asked for, so it identifies whose key was rejected.
     const rejectedKeyProvider = rejectedApiKey?.model
         ? getModelProvider(rejectedApiKey.model)
@@ -359,6 +379,29 @@ export function ProjectChatPanel({
     const canDeleteChat = can(projectRole, "container.delete");
     const canRenameChat = can(projectRole, "access.manage");
     const composerReady = chatLoaded && projectLoaded && !authLoading;
+    useEffect(() => {
+        if (isSideChat || activeChatId || !composerReady || canSendChat !== true) return;
+        const current = new URL(window.location.href);
+        const promptId = current.searchParams.get("prompt");
+        if (!promptId) return;
+        const controller = new AbortController();
+        const isCurrent = requestOwner.capture();
+        if (!isCurrent()) return;
+        listProjectPrompts(projectId, controller.signal).then((prompts) => {
+            if (controller.signal.aborted || !isCurrent()) return;
+            const prompt = prompts.find((entry) => entry.id === promptId);
+            const location = new URL(window.location.href);
+            if (location.pathname !== current.pathname || location.searchParams.get("prompt") !== promptId) return;
+            if (prompt) chatInputRef.current?.insertProjectPrompt(prompt);
+            location.searchParams.delete("prompt");
+            window.history.replaceState(window.history.state, "", location);
+        }).catch((error) => {
+            if (!controller.signal.aborted && isCurrent()) {
+                notifyError(error, { action: "insert the demo prompt" });
+            }
+        });
+        return () => controller.abort();
+    }, [activeChatId, canSendChat, composerReady, isSideChat, projectId, requestOwner.capture]);
     const pendingInitialUserMessageRef = useRef<Message | null>(
         initialMessages.length === 1 && initialMessages[0].role === "user"
             ? initialMessages[0]
@@ -379,7 +422,8 @@ export function ProjectChatPanel({
 
     useEffect(() => {
         setChatTitleEdit(null);
-    }, [activeChatId]);
+        setJudgementTarget(null);
+    }, [activeChatId, projectId]);
 
     // Whenever the assistant mutates project documents — creating a new
     // doc, creating a new version via edit_document, or replicating a doc —
@@ -901,6 +945,7 @@ export function ProjectChatPanel({
                                         }
                                         isError={!!msg.error}
                                         citations={msg.citations}
+                                        replyAction={msg.id ? judgementActions.get(msg.id) : undefined}
                                         reportIssue={
                                             activeChatId && msg.id
                                                 ? {
@@ -991,6 +1036,15 @@ export function ProjectChatPanel({
                     </div>
                 )}
             </div>
+            {judgementTarget && "chatId" in judgementTarget && judgementTarget.chatId === activeChatId && (
+                <JudgementDialog
+                    key={`${projectId}:${judgementTarget.messageId}`}
+                    projectId={projectId}
+                    target={judgementTarget}
+                    onClose={() => setJudgementTarget(null)}
+                    onChanged={() => notifyProjectJudgementsChanged(projectId)}
+                />
+            )}
             <ApiKeyMissingPopup
                 open={rejectedApiKey !== null}
                 title="API key rejected"

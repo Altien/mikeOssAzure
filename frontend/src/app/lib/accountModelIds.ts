@@ -6,11 +6,19 @@
 
 /** Router slugs whose model ids are account-specific (typed, not listed). */
 export const ACCOUNT_MODEL_PROVIDERS = [
+  "claude",
+  "openai",
+  "gemini",
+  "mistral",
+  "kimi",
   "bedrock",
   "azure",
   "azure-foundry",
   "vertex",
   "xai",
+  "zai",
+  "deepseek",
+  "cohere",
   "custom",
 ] as const;
 export type AccountModelProvider = (typeof ACCOUNT_MODEL_PROVIDERS)[number];

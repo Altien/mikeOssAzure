@@ -221,18 +221,19 @@ begin
     ('shared','Z target','name','desc',null,peer::text,null)
   ) v(scope,search,sort,direction,practice,owner,workspace) loop
     select jsonb_agg(to_jsonb(p)) into before_rows from pg_temp.projects_before_participation(actor::text,actor||'@example.test',f.scope,25,0,f.search,f.sort,f.direction,f.practice,f.owner,f.workspace) p;
-    select jsonb_agg(to_jsonb(p)) into after_rows from public.get_projects_overview(actor::text,actor||'@example.test',f.scope,25,0,f.search,f.sort,f.direction,f.practice,f.owner,f.workspace) p;
+    select jsonb_agg(to_jsonb(p) - 'labels') into after_rows from public.get_projects_overview(actor::text,actor||'@example.test',f.scope,25,0,f.search,f.sort,f.direction,f.practice,f.owner,f.workspace) p;
     assert after_rows is not distinct from before_rows,'old 11-position call preserves the complete prior response with flag omitted';
-    select jsonb_agg(to_jsonb(p)) into after_rows from public.get_projects_overview(actor::text,actor||'@example.test',f.scope,25,0,f.search,f.sort,f.direction,f.practice,f.owner,f.workspace,false) p;
+    select jsonb_agg(to_jsonb(p) - 'labels') into after_rows from public.get_projects_overview(actor::text,actor||'@example.test',f.scope,25,0,f.search,f.sort,f.direction,f.practice,f.owner,f.workspace,false) p;
     assert after_rows is not distinct from before_rows,'explicit false preserves prior behavior';
   end loop;
   select jsonb_agg(to_jsonb(p)) into before_rows from pg_temp.projects_before_participation(actor::text,actor||'@example.test','all',25,0,null,'name','asc',null,null) p;
-  select jsonb_agg(to_jsonb(p)) into after_rows from public.get_projects_overview(actor::text,actor||'@example.test','all',25,0,null,'name','asc',null,null) p;
+  select jsonb_agg(to_jsonb(p) - 'labels') into after_rows from public.get_projects_overview(actor::text,actor||'@example.test','all',25,0,null,'name','asc',null,null) p;
   assert after_rows is not distinct from before_rows,'old 10-position call resolves both defaults';
   assert to_regprocedure('public.get_projects_overview(text,text,text,integer,integer,text,text,text,text,text,text)') is null,'old overload removed without ambiguity';
+  assert to_regprocedure('public.get_projects_overview(text,text,text,integer,integer,text,text,text,text,text,text,boolean)') is null,'previous paginated overload removed';
   assert to_regprocedure('public.get_projects_overview(text,text)') is not null,'legacy two-argument overload retained';
-  assert not has_function_privilege('authenticated','public.get_projects_overview(text,text,text,integer,integer,text,text,text,text,text,text,boolean)','EXECUTE'),'new actor-taking overload is server-only';
-  assert has_function_privilege('service_role','public.get_projects_overview(text,text,text,integer,integer,text,text,text,text,text,text,boolean)','EXECUTE'),'backend service keeps execute permission';
+  assert not has_function_privilege('authenticated','public.get_projects_overview(text,text,text,integer,integer,text,text,text,text,text,text,boolean,jsonb)','EXECUTE'),'new actor-taking overload is server-only';
+  assert has_function_privilege('service_role','public.get_projects_overview(text,text,text,integer,integer,text,text,text,text,text,text,boolean,jsonb)','EXECUTE'),'backend service keeps execute permission';
 end;
 $$;
 rollback;

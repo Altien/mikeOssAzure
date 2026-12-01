@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import JSZip from "jszip";
 import type { ClaimedExportBuild } from "../buildExport";
 
-const { filenames, deniedIds, download, upload } = vi.hoisted(() => ({
-    filenames: new Map<string, { filename: string | null; version_number?: number; source?: string }>(),
+const { filenames, deniedIds, download, readLinked, upload } = vi.hoisted(() => ({
+    filenames: new Map<string, { filename: string | null; version_number?: number; source?: string; linked?: boolean }>(),
     deniedIds: new Set<string>(),
     download: vi.fn<(key: string) => Promise<ArrayBuffer>>(),
+    readLinked: vi.fn<(key: string) => Promise<ArrayBuffer>>(),
     upload: vi.fn<(key: string, bytes: ArrayBuffer, contentType: string) => Promise<void>>(),
 }));
 
@@ -15,20 +16,27 @@ vi.mock("../../../lib/storage", async (importOriginal) => ({
     downloadFile: download,
     uploadFile: upload,
 }));
+vi.mock("../../../lib/demoCatalogue/versionContent", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("../../../lib/demoCatalogue/versionContent")>();
+    const readVersionBytes: typeof actual.readVersionBytes = (db, version, signal) =>
+        version.demo_source ? readLinked(version.storage_path) : actual.readVersionBytes(db, version, signal);
+    return { ...actual, readVersionBytes };
+});
 vi.mock("../../../lib/access", () => ({
     createDocumentAccessChecker: () => async (doc: { id: string }) => ({ ok: !deniedIds.has(doc.id) }),
 }));
 vi.mock("../../../lib/documentVersions", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../../lib/documentVersions")>()),
-    attachActiveVersionPaths: async (_db: unknown, docs: Array<Record<string, unknown>>) => {
+    attachActiveVersionPaths: async (_db: unknown, docs: Array<Record<string, unknown>>, _includeTextRevision?: boolean, includeDemoSource?: boolean) => {
         for (const doc of docs) {
             const id = doc.id as string;
             const version = filenames.get(id);
             Object.assign(doc, {
-                storage_path: `${id}.docx`,
+                storage_path: version?.linked ? `demo-catalogue:${id}` : `${id}.docx`,
                 filename: version ? version.filename : `${id}.docx`,
                 active_version_number: version?.version_number ?? 1,
                 source: version?.source ?? "upload",
+                ...(version?.linked && includeDemoSource ? { demo_source: { linked: true } } : {}),
             });
         }
         return docs;
@@ -67,6 +75,7 @@ beforeEach(() => {
     filenames.clear();
     deniedIds.clear();
     download.mockReset().mockImplementation(async key => Uint8Array.from(Buffer.from(`original bytes for ${key}`)).buffer);
+    readLinked.mockReset().mockImplementation(async () => Uint8Array.from(Buffer.from("catalogue bytes")).buffer);
     upload.mockReset().mockResolvedValue(undefined);
 });
 
@@ -119,6 +128,19 @@ describe("queued document ZIP filenames", () => {
     it("keeps unique source filenames and their bytes unchanged", async () => {
         await buildExport(db as never, job);
         await expectArchive(["d1.docx", "d2.docx"], ["d1", "d2"]);
+    });
+
+    it("exports an authorized linked version with a tenant upload", async () => {
+        filenames.set("d1", { filename: "Catalogue.docx", linked: true });
+        filenames.set("d2", { filename: "Upload.docx" });
+
+        await buildExport(db as never, job);
+
+        const zip = await JSZip.loadAsync(upload.mock.calls[0]![1]);
+        expect(await zip.file("Catalogue.docx")!.async("string")).toBe("catalogue bytes");
+        expect(await zip.file("Upload.docx")!.async("string")).toBe("original bytes for d2.docx");
+        expect(readLinked).toHaveBeenCalledExactlyOnceWith("demo-catalogue:d1");
+        expect(download).toHaveBeenCalledExactlyOnceWith("d2.docx");
     });
 
     it("does not read or reserve a name for a document that is no longer accessible", async () => {

@@ -120,6 +120,7 @@ export function DocumentContent({
 }: DocumentContentProps) {
     const [toolbarVisible, setToolbarVisible] = useState(!showToolbarToggle);
     const [saveState, setSaveState] = useState<DocxSaveState | null>(null);
+    const [editorKey, setEditorKey] = useState(0);
     const onSaveStateChange = useCallback(
         (_documentId: string, state: DocxSaveState | null) =>
             setSaveState(state),
@@ -142,6 +143,8 @@ export function DocumentContent({
 
     const documentId = resolvedDocument.document_id;
     const versionId = resolvedDocument.version_id ?? null;
+    const forked = saveState?.forkedVersion;
+    const editorVersion = forked?.documentId === documentId && forked.originalVersionId === versionId ? forked : undefined;
     // A provider-backed source renders as text in CaseView; the file viewers,
     // their quote highlighting and the edit card are for uploads.
     const isExternalSource = documentCapabilities(resolvedDocument).external;
@@ -236,11 +239,18 @@ export function DocumentContent({
             <DocumentAnnotationLayer
                 title={
                     <DocumentTitleRow
-                        document={resolvedDocument}
+                        document={editorVersion ? {
+                            ...resolvedDocument,
+                            version_id: editorVersion.id,
+                            version_number: editorVersion.versionNumber ?? undefined,
+                        } : resolvedDocument}
                         isReloading={isReloading}
                         hideTitle={hideTitle}
                         saveState={saveState}
-                        onVersionChange={onVersionChange}
+                        onVersionChange={onVersionChange && ((version) => {
+                            if (editorVersion && version.id === versionId) setEditorKey((key) => key + 1);
+                            onVersionChange(version);
+                        })}
                         onDownload={() => localDownload.current?.()}
                         toolbarVisible={toolbarVisible}
                         onToggleToolbar={
@@ -318,6 +328,7 @@ export function DocumentContent({
                     />
                 ) : viewType === "docx" ? (
                     <DocxView
+                        key={editorKey}
                         onDownloadReady={handleDownloadReady}
                         onSaveStateChange={onSaveStateChange}
                         cacheBytes={cacheBytes}

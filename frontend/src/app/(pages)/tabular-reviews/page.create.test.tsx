@@ -52,6 +52,7 @@ vi.mock("@/app/contexts/UserProfileContext", () => {
     const useUserProfile = () => ({
         profile: {
             tabularModel: "gemini-3.8-flash",
+            geminiModels: ["gemini-3.8-flash"],
             apiKeys: {
                 claude: { configured: false, source: null },
                 gemini: { configured: true, source: "user" },

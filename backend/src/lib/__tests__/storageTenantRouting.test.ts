@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   locationError: undefined as Error | undefined,
   azureUrls: [] as string[],
   azureUploads: [] as Array<{ container: string; key: string }>,
+  azureCopy: vi.fn(),
+  azureProperties: vi.fn(),
 }));
 
 vi.mock("@aws-sdk/client-s3", () => {
@@ -41,6 +43,8 @@ vi.mock("@azure/storage-blob", () => {
       return {
         getBlockBlobClient: (key: string) => ({
           uploadData: async () => void mocks.azureUploads.push({ container, key }),
+          syncUploadFromURL: (url: string, options: unknown) => mocks.azureCopy(container, key, url, options),
+          getProperties: mocks.azureProperties,
         }),
       };
     }
@@ -90,6 +94,42 @@ beforeEach(() => {
 });
 
 describe("tenant storage routing", () => {
+  it("copies an immutable source into the tenant container with source and destination ETag fences", async () => {
+    const sha256 = "a".repeat(64);
+    const source = new URL(`https://catalogue.blob.core.windows.net/documents/sha256/${sha256}?sig=test`);
+    const headers = { "content-length": "8", "x-ms-meta-sha256": sha256, etag: '"source"' };
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { headers }));
+    mocks.locations.set("tenant-a", { account: "tenantaccount", container: "tenant-a-files", region: null });
+    mocks.azureCopy.mockResolvedValue({ etag: '"copied"' });
+    mocks.azureProperties.mockResolvedValue({ contentLength: 8, contentType: "application/pdf", etag: '"copied"' });
+    const open = vi.fn();
+    const options = { expectedSize: 8, sha256, contentType: "application/pdf", open };
+    const copy = () => tenant.runWithTenant({ tenantId: "tenant-a" }, () =>
+      storage.copyFileFromTrustedUrl(source, "documents/u1/d1/source.pdf", options));
+
+    await copy();
+    const signal = expect.any(AbortSignal);
+    expect(fetch).toHaveBeenCalledWith(source.href, { method: "HEAD", redirect: "error", signal });
+    expect(mocks.azureCopy).toHaveBeenCalledWith("tenant-a-files", "t/tenant-a/documents/u1/d1/source.pdf", source.href, {
+      abortSignal: signal,
+      sourceConditions: { ifMatch: '"source"' },
+      copySourceBlobProperties: false,
+      metadata: { sha256 },
+      blobHTTPHeaders: { blobContentType: "application/pdf" },
+    });
+    expect(mocks.azureProperties).toHaveBeenCalledWith({ abortSignal: signal, conditions: { ifMatch: '"copied"' } });
+    expect(open).not.toHaveBeenCalled();
+
+    mocks.azureProperties.mockResolvedValueOnce({ contentLength: 8, contentType: "text/html", etag: '"copied"' });
+    await expect(copy()).rejects.toMatchObject({ operation: "copy verification" });
+
+    fetch.mockResolvedValueOnce(new Response(null, { headers: { ...headers, "x-ms-meta-sha256": "different" } }));
+    await expect(copy()).rejects.toMatchObject({ operation: "source changed" });
+    fetch.mockResolvedValueOnce(new Response(null, { status: 302, headers }));
+    await expect(copy()).rejects.toMatchObject({ operation: "source changed" });
+    expect(mocks.azureCopy).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps the install tenant on the configured location and legacy keys", async () => {
     await tenant.runWithTenant({ tenantId: INSTALL }, () =>
       storage.uploadFile("documents/u1/d1/source.pdf", bytes, "application/pdf"));

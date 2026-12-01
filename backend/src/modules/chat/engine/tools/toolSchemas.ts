@@ -345,7 +345,7 @@ export const TOOLS = [
     function: {
       name: "find_documents",
       description:
-        "Find a literal phrase across stored document text in the current project, Library Files, Library Templates, or one document in the current workspace. Matching is case-insensitive; punctuation and whitespace are literal. Returns one excerpt per matching document, exact version/revision identifiers, doc_id handles for read_document/find_in_document, next_offset, and extraction coverage. Follow next_offset for more documents. Pending, failed, or OCR-incomplete coverage means no match does NOT establish absence. Search current versions by default; supply version_id only with document scope for history. If a returned handle cannot be read, repeat find_documents to refresh it. Try alternative wording for conceptual questions, then read full clauses before concluding.",
+        "Find a literal phrase across stored and linked document text in the current project, Library Files, Library Templates, or one document in the current workspace. Matching is case-insensitive; punctuation and whitespace are literal. Returns one excerpt per matching document, exact version/revision identifiers, doc_id handles for read_document/find_in_document, next_offset, and coverage. Follow next_offset for more documents. Pending, failed, OCR-incomplete, or incomplete linked coverage means no match does NOT establish absence. Search current versions by default; supply version_id only with document scope for history. If a returned handle cannot be read, repeat find_documents to refresh it. Try alternative wording for conceptual questions, then read full clauses before concluding.",
       parameters: {
         type: "object",
         properties: {

@@ -35,6 +35,8 @@ import {
     storeSessionTokens,
 } from "../../lib/install/sessionTokens";
 import { evaluateManifest, findManifestItem } from "../../lib/install/manifest";
+import { requestModelRefresh } from "../models/models.service";
+import { reportError } from "../../lib/observability/sentry";
 import {
     type EvaluatedItem,
     type FormField,
@@ -1338,16 +1340,23 @@ installRouter.post("/items/:id", async (req: Request, res: Response) => {
     }
 
     try {
+        let refreshModels = false;
         for (const field of fields) {
             const value = (body[field.name] ?? "").trim();
             if (!value) continue; // blank = "keep existing"; skip the write
             await setConfig(field.name, value);
+            refreshModels ||= /-api-key$/.test(field.name);
+        }
+        if (refreshModels) {
+            await requestModelRefresh().catch((error) => {
+                reportError(error, { tags: { operation: "install.model_catalog_refresh" } });
+            });
         }
     } catch (err) {
-        const detail = err instanceof Error ? err.message : String(err);
+        reportError(err, { tags: { operation: "install.save_config" } });
         res.status(500).set("Content-Type", "text/html; charset=utf-8");
         return void res.send(
-            await renderItemForm(item, fields, `Save partially failed: ${detail}`, req),
+            await renderItemForm(item, fields, "Some settings could not be saved. Please try again.", req),
         );
     }
 

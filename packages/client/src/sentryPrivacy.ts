@@ -58,8 +58,8 @@ export const DIAGNOSTIC_VOCABULARY: Record<string, ReadonlySet<string>> = Object
   failure_code: 'BlobNotFound ContainerNotFound AuthenticationFailed AuthorizationFailure AuthorizationPermissionMismatch AccountIsDisabled InvalidAuthenticationInfo ConditionNotMet LeaseIdMismatchWithBlobOperation LeaseNotPresentWithBlobOperation ServerBusy OperationTimedOut ECONNREFUSED ECONNRESET EADDRINUSE ETIMEDOUT ENOTFOUND EHOSTUNREACH ENETUNREACH EAI_AGAIN ENOENT EACCES EPERM ENOSPC EPIPE ERR_SERVER_NOT_RUNNING UND_ERR_CONNECT_TIMEOUT UND_ERR_HEADERS_TIMEOUT UND_ERR_BODY_TIMEOUT UND_ERR_SOCKET CERT_HAS_EXPIRED DEPTH_ZERO_SELF_SIGNED_CERT AccessDenied InvalidAccessKeyId SignatureDoesNotMatch NoSuchBucket NoSuchKey SlowDown ServiceUnavailable RequestTimeout 23505 23503 23514 22003 22P02 28P01 28000 42P10 42883 42501 42P01 42703 53300 57014 40001 40P01 55P03 53100 53200 57P01 57P02 57P03 08001 08003 08006 08P01 PGRST000 PGRST001 PGRST002 PGRST003 PGRST100 PGRST116 PGRST200 PGRST201 PGRST202 PGRST203 PGRST204 PGRST205 configuration_invalid signing_key_invalid conversion_unavailable conversion_timeout conversion_failed fetch_failed SIGKILL SIGSEGV SIGBUS SIGILL SIGTRAP',
   // The adapter id a model call went through (backend/src/lib/llm/types.ts Provider), never an endpoint's host.
   // Upstream divergence (sync-log: b9127e8b): dev's Provider union has no ollama and adds kimi, azureOpenai,
-  // tokenjuice and meta, so this list mirrors dev's registry ids rather than upstream's.
-  provider: 'claude gemini openai mistral openai-compatible openrouter vercel opencode-go bedrock azure azure-foundry vertex xai custom kimi azureOpenai tokenjuice meta',
+  // meta, zai, deepseek and cohere, so this list mirrors dev's registry ids rather than upstream's.
+  provider: 'claude gemini openai mistral openai-compatible openrouter vercel opencode-go bedrock azure azure-foundry vertex xai custom kimi azureOpenai meta zai deepseek cohere',
   provider_error: 'invalid_api_key api_call retry_exhausted stream_provider',
   // The `error.type` model providers put in an error body (Anthropic, OpenAI and the gateways that copy them),
   // then the Vercel AI Gateway's own error classes (@ai-sdk/gateway src/errors).
@@ -94,6 +94,9 @@ ROUTE_PARTS.add('tenant-admin');
 for (const part of 'support-reports withdraw'.split(' ')) ROUTE_PARTS.add(part);
 // Dev divergence: the browser Sentry tunnel mount (sync-log: 3bcac35a).
 ROUTE_PARTS.add('monitoring');
+ROUTE_PARTS.add('prompts');
+for (const part of 'judge judgements eligibility rubric rubrics import-task'.split(' ')) ROUTE_PARTS.add(part);
+for (const part of 'demo-catalogue tasks start'.split(' ')) ROUTE_PARTS.add(part);
 const ID_KEYS = new Set(('request_id requestId document_id documentId file_id fileId job_id jobId review_id reviewId row_id rowId session_id sessionId version_id versionId run_id import_id playbook_id').split(' '));
 const CONFIGURATION_FIELDS = new Set('SUPABASE_URL SUPABASE_PUBLISHABLE_KEY SUPABASE_ANON_KEY SUPABASE_SECRET_KEY AUTH_HANDOFF_ENCRYPTION_SECRET DOWNLOAD_SIGNING_SECRET USER_API_KEYS_ENCRYPTION_SECRET MCP_CONNECTORS_ENCRYPTION_SECRET FRONTEND_URL API_PUBLIC_URL WORD_ADDIN_URL'.split(' '));
 for (const field of "AUTH_PROVIDER AZURE_STORAGE_CONNECTION_STRING AZURE_STORAGE_ACCOUNT AZURE_STORAGE_CONTAINER AZURE_KEY_VAULT_URL ENTRA_TENANT_ID ENTRA_CLIENT_ID ENTRA_CLIENT_SECRET".split(" ")) CONFIGURATION_FIELDS.add(field);

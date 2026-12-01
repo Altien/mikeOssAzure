@@ -2,6 +2,7 @@ import { useState } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getProjectFilterOptions } from "@/app/lib/mikeApi";
 import { ProjectsOverview } from "./ProjectsOverview";
 
 const {
@@ -11,6 +12,7 @@ const {
     setActiveTab,
     usePaginatedProjectsSpy,
     workspace,
+    catalogueEnabled,
 } = vi.hoisted(() => ({
     activeTab: { current: "all" as string },
     projectRows: { current: [] as Record<string, unknown>[] },
@@ -18,6 +20,7 @@ const {
     setActiveTab: vi.fn(),
     usePaginatedProjectsSpy: vi.fn(),
     workspace: { current: "org-1" },
+    catalogueEnabled: { current: false },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -69,6 +72,15 @@ vi.mock("@/app/contexts/WorkspaceContext", async (importOriginal) => ({
 
 vi.mock("@/app/lib/mikeApi", () => ({
     getProjectFilterOptions: vi.fn(() => new Promise(() => {})),
+    listDemoCatalogueTasks: vi.fn(async () => ({
+        tasks: [{
+            id: "harvey-labs/task", taskVersion: 1, title: "Sample demo task",
+            catalogueSource: { id: "harvey-labs", name: "Harvey Labs" },
+            labels: [], documentCount: 0, criteriaCount: 1, startedProjectId: null,
+        }],
+        total: 1,
+        facets: { practice_area: [], jurisdiction: [], work_type: [] },
+    })),
     setProjectMemoryEnabled: vi.fn(),
     updateProject: vi.fn(),
     deleteProject: vi.fn(),
@@ -92,6 +104,11 @@ vi.mock("./NewProjectModal", () => ({
         ) : null,
 }));
 vi.mock("./ProjectDetailsModal", () => ({ ProjectDetailsModal: () => null }));
+vi.mock("../demoCatalogue/useDemoCatalogueAvailability", () => ({
+    useDemoCatalogueAvailability: () => ({
+        workspace: workspace.current, enabled: catalogueEnabled.current, loading: false,
+    }),
+}));
 
 function lastScope() {
     const calls = usePaginatedProjectsSpy.mock.calls;
@@ -102,6 +119,7 @@ describe("ProjectsOverview tabs", () => {
     beforeEach(() => {
         activeTab.current = "all";
         workspace.current = "org-1";
+        catalogueEnabled.current = false;
         projectRows.current = [];
         setActiveTab.mockReset();
         retrySpy.mockReset();
@@ -147,6 +165,66 @@ describe("ProjectsOverview tabs", () => {
             Node.DOCUMENT_POSITION_FOLLOWING,
         );
         expect(lastScope()).toBe("all");
+    });
+
+    it("keeps catalogue tasks in Examples and hides that tab when the connector is off", async () => {
+        projectRows.current = [{
+            id: "project-1", name: "Customer matter", user_id: "user-1",
+            access_role: "owner", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+        }];
+        const { rerender } = render(<ProjectsOverview />);
+        expect(screen.queryByRole("button", { name: "Examples" })).not.toBeInTheDocument();
+
+        catalogueEnabled.current = true;
+        rerender(<ProjectsOverview />);
+        expect(screen.getByRole("button", { name: "Examples" })).toBeInTheDocument();
+        expect(screen.getByText("Customer matter")).toBeInTheDocument();
+        expect(screen.queryByText("Sample demo task")).not.toBeInTheDocument();
+
+        activeTab.current = "examples";
+        rerender(<ProjectsOverview />);
+        expect(await screen.findByText("Sample demo task")).toBeInTheDocument();
+        expect(screen.queryByText("Customer matter")).not.toBeInTheDocument();
+
+        activeTab.current = "public";
+        rerender(<ProjectsOverview />);
+        expect(screen.queryByText("Sample demo task")).not.toBeInTheDocument();
+    });
+
+    it("applies grouping labels together and clears an existing row selection", async () => {
+        const user = userEvent.setup();
+        projectRows.current = [{
+            id: "project-1", name: "Project 1", user_id: "user-1",
+            access_role: "owner", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+        }];
+        vi.mocked(getProjectFilterOptions).mockResolvedValueOnce({
+            practices: ["Corporate"],
+            owners: [],
+            label_options: { jurisdiction: ["UK"], work_type: ["Drafting"] },
+        });
+        const { rerender } = render(<ProjectsOverview />);
+
+        const row = screen.getByRole("checkbox", { name: "Select Project 1" });
+        await user.click(row);
+        await user.click(screen.getByRole("button", { name: "Filter by jurisdiction" }));
+        await user.click(await screen.findByRole("menuitem", { name: "UK" }));
+        expect(row).not.toBeChecked();
+        await user.click(screen.getByRole("button", { name: "Filter by work type" }));
+        await user.click(screen.getByRole("menuitem", { name: "Drafting" }));
+        await user.click(screen.getByRole("button", { name: "Filter by practice area" }));
+        await user.click(screen.getByRole("menuitem", { name: "Corporate" }));
+
+        expect(usePaginatedProjectsSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+            labelFilters: { practice_area: "Corporate", jurisdiction: "UK", work_type: "Drafting" },
+        }));
+
+        workspace.current = "org-2";
+        rerender(<ProjectsOverview />);
+        expect(usePaginatedProjectsSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+            labelFilters: {},
+        }));
+        await user.click(screen.getByRole("button", { name: "Filter by jurisdiction" }));
+        expect(screen.queryByRole("menuitem", { name: "UK" })).not.toBeInTheDocument();
     });
 
     it("selects the All tab", async () => {

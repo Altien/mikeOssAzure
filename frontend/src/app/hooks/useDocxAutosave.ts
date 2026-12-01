@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { listDocumentVersions, replaceDocumentVersionFile } from "@/app/lib/mikeApi";
+import { listDocumentVersions, replaceDocumentVersionFile, type DocumentVersion } from "@/app/lib/mikeApi";
 import { userFacingApiError } from "@/app/lib/userFacingError";
 import { UploadBatchError } from "@mike/client";
 import { invalidateDocxBytes } from "./useFetchDocxBytes";
@@ -21,6 +21,7 @@ interface Options {
     bytes: ArrayBuffer | null;
     enabled: boolean;
     exportDocx: () => Promise<ArrayBuffer> | undefined;
+    onVersionFork?: (version: DocumentVersion) => void;
 }
 
 /** Serialize saves, retain edits made during upload, and stop automatic retries on failure. */
@@ -73,16 +74,19 @@ export function useDocxAutosave(options: Options) {
                     const name = current.filename || "document.docx";
                     const file = new File([bytes], /\.docx$/i.test(name) ? name : `${name}.docx`, { type: DOCX_MIME });
                     const nextHash = await sha256(bytes);
-                    await replaceDocumentVersionFile(current.documentId, targetVersion.current, file, undefined, {
+                    const saved = await replaceDocumentVersionFile(current.documentId, targetVersion.current, file, undefined, {
                         expectedContentSha256: await expectedHash.current,
                         generatePdf: false,
                     });
+                    const forked = saved.id !== targetVersion.current;
+                    targetVersion.current = saved.id;
                     expectedHash.current = Promise.resolve(nextHash);
                     savedSequence.current = savingSequence;
                     conflicted.current = false;
                     savedBytes.current = bytes;
                     snapshotRevision.current += 1;
                     invalidateDocxBytes(current.documentId);
+                    if (forked && mounted.current) current.onVersionFork?.(saved);
                     if (mounted.current && sequence.current === savingSequence) {
                         setDirty(false);
                         setStatus("saved");

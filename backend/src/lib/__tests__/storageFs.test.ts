@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
+import { createHash } from "node:crypto";
+import { PassThrough, Readable } from "node:stream";
 
 // STORAGE_DRIVER / STORAGE_FS_ROOT are captured at module load in ../storage,
 // so each case configures process.env BEFORE importing a fresh copy (same
@@ -142,6 +144,40 @@ describe("filesystem storage driver", () => {
     );
     const back = await storage.downloadFile("documents/u1/d1/generated.pdf");
     expect(Buffer.from(back!).toString()).toBe("generated pdf");
+  });
+
+  it("publishes a guarded source only after its size and hash match", async () => {
+    const storage = await loadFsStorage(root);
+    const sha256 = createHash("sha256").update("valid").digest("hex");
+    const source = new URL(`https://catalogue.blob.core.windows.net/documents/sha256/${sha256}?sig=test`);
+    const key = "documents/u1/d1/source.pdf";
+    const options = { expectedSize: 5, sha256, contentType: "application/pdf" };
+    const open = async () => Readable.from([Buffer.from("va"), Buffer.from("lid")]);
+    await storage.copyFileFromTrustedUrl(source, key, { ...options, open });
+
+    for (const invalid of ["wrong", "shorter", "tiny"]) {
+      await expect(storage.copyFileFromTrustedUrl(source, key, {
+        ...options,
+        open: async () => Readable.from([Buffer.from(invalid)]),
+      })).rejects.toMatchObject({ operation: "copy verification" });
+    }
+
+    const body = new PassThrough();
+    let opened!: () => void;
+    const ready = new Promise<void>((resolve) => { opened = resolve; });
+    const controller = new AbortController();
+    const writing = storage.copyFileFromTrustedUrl(source, key, {
+      ...options,
+      signal: controller.signal,
+      open: async () => { opened(); return body; },
+    });
+    const rejected = expect(writing).rejects.toMatchObject({ name: "AbortError" });
+    await ready;
+    controller.abort();
+    await rejected;
+    expect(body.destroyed).toBe(true);
+    await expect(fs.readFile(path.join(root, key), "utf8")).resolves.toBe("valid");
+    expect(await fs.readdir(path.join(root, "documents/u1/d1"))).toEqual(["source.pdf"]);
   });
 
   it("createFileReadStream streams a stored object", async () => {

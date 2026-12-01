@@ -14,6 +14,7 @@
  */
 
 import { AppError, type ErrorKind } from "./appError";
+import { redactBlobSignature } from "./downloadRedaction";
 import { bestEffort } from "./observability/sentry";
 import { createConfiguredStorageFactory, type ConfiguredStorageFactory } from "./storage/configured";
 import { StorageCopyInvariantError } from "./storage/adapter";
@@ -21,6 +22,7 @@ import { Readable } from "node:stream";
 import type {
   StorageAdapter,
   StoredObjectMetadata,
+  TrustedUrlCopyOptions,
 } from "./storage/adapter";
 import { createS3StorageAdapter } from "./storage/s3";
 import { createFilesystemStorageAdapter } from "./storage/filesystem";
@@ -30,6 +32,7 @@ import { safeErrorLog } from "./safeError";
 import { currentTenant, installTenantId } from "./tenantContext";
 import { tenantStorageLocation, type TenantStorageLocation } from "./tenantStorageLocation";
 import { storageReadTimeoutMs } from "./storage/timeouts";
+import { storageDownloadSignal } from "./storage/downloadDeadline";
 export { BlobUploadSizeError } from "./storage/filesystem";
 export {
   buildContentDisposition,
@@ -429,6 +432,37 @@ export async function copyFile(
       throw new StorageOperationError(error.operation, { cause: error });
     }
     throw new StorageOperationError("copy", { cause: error });
+  }
+}
+
+/** The caller owns source URL validation and the rollback of its destination key. */
+export async function copyFileFromTrustedUrl(
+  sourceUrl: URL,
+  targetKey: string,
+  options: TrustedUrlCopyOptions,
+): Promise<void> {
+  requireStorageConfig();
+  const target = await resolveObject(targetKey, "write", "copy");
+  const signal = storageDownloadSignal(options.signal);
+  signal.throwIfAborted();
+  if (!target.adapter.copyFileFromTrustedUrl) throw new StorageOperationError("copy");
+  if (!Number.isSafeInteger(options.expectedSize) || options.expectedSize < 0 ||
+      !/^[a-f0-9]{64}$/.test(options.sha256)) {
+    throw new StorageOperationError("copy verification");
+  }
+  try {
+    await target.adapter.copyFileFromTrustedUrl(sourceUrl, target.key, { ...options, signal });
+  } catch (error) {
+    options.signal?.throwIfAborted();
+    if (error instanceof StorageCopyInvariantError) {
+      throw new StorageOperationError(error.operation, { cause: error });
+    }
+    // Provider errors may retain the SAS in request objects and headers. Keep
+    // the redacted message and stack without carrying the HTTP request along.
+    const { message, stack } = safeErrorLog(error);
+    const cause = new Error(redactBlobSignature(message));
+    if (stack) cause.stack = redactBlobSignature(stack);
+    throw new StorageOperationError("copy", { cause });
   }
 }
 

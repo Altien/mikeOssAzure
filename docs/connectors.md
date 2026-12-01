@@ -40,9 +40,10 @@ MCP connector's id act on that connector wherever it is. OAuth sign-ins
 remember the workspace they were started in, so the callback completes that
 workspace's connection.
 
-Organization-owned connections shared by every member are not supported. An
-organization can supply a CourtListener token for its members; see
-[CourtListener](courtlistener.md).
+CourtListener and the demo catalogue have separate organisation-level
+settings. An organisation can supply a CourtListener token for members or
+enable **Harvey Labs examples** on Projects. See [CourtListener](courtlistener.md)
+and the [demo catalogue](demo-catalogue.md).
 
 ## Authentication pathways
 

@@ -31,7 +31,7 @@ provider off preserves shared credentials and saved model selections, but makes
 its models unavailable to that user and blocks secondary Key Vault or
 environment fallback. The Azure router and legacy Azure OpenAI aliases share
 one preference. Turning it back on restores normal credential resolution.
-TokenJuice and Meta (Muse) have no switch.
+Meta (Muse) has no switch.
 
 Numbered migration 0108 adds a per-user preference map and an atomic,
 service-role-only update function. Preference updates never create, replace or
@@ -60,16 +60,16 @@ blocks use the existing shared AI SDK loop. The available reasoning controls are
 None and High. The API IDs are `mistral-large-4`, `mistral-medium-3-5`, and
 `mistral-small-2603`. Large 4 is currently a public preview, labeled accordingly.
 
-## TokenJuice and Meta (Muse) setup
+## Meta (Muse) setup
 
-Both are OpenAI-compatible organisation providers whose address and model names
-are not built in, so an administrator enters them on `/install` (AI providers):
+Meta is an OpenAI-compatible organisation provider whose model names are not
+built in, so an administrator enters them on `/install` (AI providers). It is
+listed first in Settings and leads the model picker. (TokenJuice, the other
+provider set up this way, closed in November 2026 and was removed; a chat that
+saved one of its `tokenjuice/…` model ids falls back to the default selection.)
 
 | `/install` row | Field | Key Vault secret | Required |
 | --- | --- | --- | --- |
-| TokenJuice | API key | `tokenjuice-api-key` | Yes |
-| TokenJuice | Base URL | `tokenjuice-base-url` | Yes |
-| TokenJuice | Model names | `tokenjuice-models` | Yes |
 | Meta (Muse) | API key | `meta-api-key` | Yes |
 | Meta (Muse) | Base URL | `meta-base-url` | No, defaults to `https://api.meta.ai/v1` |
 | Meta (Muse) | Model names | `meta-models` | Yes |
@@ -80,9 +80,8 @@ sits under, with no credentials, query or fragment. Nothing is checked against
 the provider when you save: send a test chat to confirm the values.
 
 Meta's default address comes second-hand from LiteLLM's documentation and has
-not been confirmed against Meta's own. No TokenJuice documentation was available,
-so nothing about it is built in. Both are assumed to answer Chat Completions with
-Bearer authentication.
+not been confirmed against Meta's own. It is assumed to answer Chat Completions
+with Bearer authentication.
 
 A row turns green, and its models appear in the chat, tabular review and Word
 add-in pickers for everyone, once all its settings are present. There is no
@@ -91,10 +90,9 @@ models run with reasoning off and without provider-native web search. Unlike the
 other providers, they have no per-user switch: `set_user_provider_enabled` (0108)
 does not accept them, and adding that would take a migration.
 
-Requests to both ask for at most 16,384 output tokens, because a provider's own
-default is unknown and could silently cut off a long answer. A model whose ceiling
-is lower may answer with a visible error instead: set `LLM_MAX_OUTPUT_TOKENS` to
-override the limit. That setting applies to every provider on the deployment.
+Requests send no output limit, so the provider's own maximum applies (a fixed
+16,384 cut long drafts short). Set `LLM_MAX_OUTPUT_TOKENS` to impose one; that
+setting applies to every provider on the deployment.
 
 On a pooled stamp, a tenant using the platform's keys is charged credits, so each
 model it runs needs a published price in `app.credit_prices` under its tenant
@@ -112,7 +110,7 @@ point at a private gateway.
 Leaving a field blank on `/install` keeps its current value, so to return Meta to
 its default address either type the address in or delete `meta-base-url` from Key
 Vault. Other running replicas can keep a previously read value until their config
-cache expires. A `TOKENJUICE_*` or `META_*` environment variable is a local
+cache expires. A `META_*` environment variable is a local
 development fallback; the backend reads Key Vault first.
 
 ## Amazon Bedrock and Azure OpenAI setup
@@ -152,11 +150,19 @@ are kept with the deployment key, like Bedrock and Azure OpenAI:
 | Google Vertex AI | The full contents of a service-account key file (JSON) | The Vertex AI location, for example `us-central1` or `global` |
 | Azure AI Foundry | The Foundry resource's API key | The resource name (`contoso-foundry`) or its endpoint URL |
 | xAI | An xAI API key | — |
+| Z.ai (GLM) | A Z.ai general API key (GLM Coding Plan keys use another endpoint and are not supported) | — |
+| DeepSeek | An api.deepseek.com key, the same one DeepSeek web search uses | — |
+| Cohere | A Cohere API key | — |
 | OpenAI-compatible endpoint | The endpoint's API key | Its base URL, for example `https://llm.example.com/v1` |
 
 Use `google-vertex-credentials-json` with `google-vertex-location`,
-`azure-foundry-api-key` with `azure-foundry-endpoint`, `xai-api-key`, and
-`custom-api-key` with `custom-base-url`. Uppercase underscore equivalents are
+`azure-foundry-api-key` with `azure-foundry-endpoint`, `xai-api-key`,
+`zai-api-key`, `deepseek-search-api-key`, `cohere-api-key`, and
+`custom-api-key` with `custom-base-url`. Z.ai, DeepSeek and Cohere are called
+through their OpenAI-compatible APIs (`https://api.z.ai/api/paas/v4`,
+`https://api.deepseek.com`, `https://api.cohere.ai/compatibility/v1`) and list
+their models live like xAI; Cohere's list comes from its native
+`/v1/models?endpoint=chat`. They run with reasoning off. Uppercase underscore equivalents are
 local environment fallbacks. Existing `MIKE_MODEL_CONFIG_JSON` declarations
 remain supported for shared endpoints, including approved private endpoints.
 Every new cloud input checks Key Vault before its environment fallback.

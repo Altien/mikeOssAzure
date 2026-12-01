@@ -8,7 +8,8 @@ import { validBaseUrl } from "./registry";
 // model selection, and the administrator's list is what may run. Pickers learn
 // them from GET /models/configured.
 
-export type ManagedProvider = "tokenjuice" | "meta";
+// ponytail: one provider since TokenJuice closed (2026-11); the map stays so the next one is a single entry.
+export type ManagedProvider = "meta";
 
 type ManagedProviderDefinition = {
     label: string;
@@ -19,12 +20,6 @@ type ManagedProviderDefinition = {
 };
 
 export const MANAGED_PROVIDERS: Record<ManagedProvider, ManagedProviderDefinition> = {
-    tokenjuice: {
-        label: "TokenJuice",
-        keySecret: "tokenjuice-api-key",
-        baseUrlSecret: "tokenjuice-base-url",
-        modelsSecret: "tokenjuice-models",
-    },
     meta: {
         label: "Meta (Muse)",
         keySecret: "meta-api-key",

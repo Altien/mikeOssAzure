@@ -1,6 +1,7 @@
 // Project CRUD service functions: overview, create, detail, people, update,
 // delete, and the tamper-evident export manifest.
 
+import type { ProjectLabel } from "@mike/contracts";
 import { chunkArray } from "../../lib/arrays";
 import { queryFailureCause, selectAllByKey, selectInBatches } from "../../lib/batchedQuery";
 import {
@@ -32,9 +33,11 @@ import {
 import { deleteProjectsByIds } from "./projects.lifecycle";
 import { loadCreatorProfiles, loadProfileUsersByEmail } from "../../lib/userLookup";
 import { ensureResourceAccessSummaries } from "../../lib/resourceAccessSummary";
+import { loadProjectLabels, normalizeProjectLabels } from "./projects.labels";
 import {
   buildProjectIdsOverviewRpcArgs,
   buildProjectsOverviewRpcArgs,
+  type ProjectLabelFilters,
   type ProjectScope,
 } from "./projects.overview";
 import {
@@ -69,6 +72,7 @@ export type ProjectListFilters = {
   searchTerm: string | null;
   sort: { key: string; direction: string };
   practice: string | null;
+  labelFilters?: ProjectLabelFilters;
   ownerUserId: string | null;
   workspace?: WorkspaceFilter;
 };
@@ -104,6 +108,7 @@ export async function getProjectsOverview(
           ownerUserId: filters.ownerUserId,
           workspace: filters.workspace,
         }),
+        p_label_filters: filters.labelFilters ?? {},
         ...(participationInSql ? { p_participating_only: true } : {}),
       }
     : { p_user_id: userId, p_user_email: normalizedUserEmail ?? null };
@@ -272,6 +277,7 @@ export async function getProjectFilterOptions(
       ok: true;
       body: {
         practices: string[];
+        label_options: Record<string, string[]>;
         owners: {
           value: string;
           label: string;
@@ -295,6 +301,7 @@ export async function getProjectFilterOptions(
   const row = (data?.[0] ?? {}) as {
     practices?: unknown;
     owners?: unknown;
+    label_options?: Record<string, string[]>;
   };
   const practices = Array.isArray(row.practices)
     ? row.practices.filter(
@@ -326,7 +333,7 @@ export async function getProjectFilterOptions(
       profile_photo: profile?.profile_photo ?? null,
     };
   });
-  return { ok: true, body: { practices, owners } };
+  return { ok: true, body: { practices, owners, label_options: row.label_options ?? {} } };
 }
 
 // GET /projects/ids
@@ -350,6 +357,7 @@ export async function listProjectIds(
     scope: ProjectScope;
     searchTerm: string | null;
     practice: string | null;
+    labelFilters?: ProjectLabelFilters;
     ownerUserId: string | null;
     workspace?: WorkspaceFilter;
   },
@@ -373,7 +381,10 @@ export async function listProjectIds(
       workspace,
       pagination: { limit: PROJECT_IDS_PAGE_SIZE, offset },
     });
-    const { data, error } = await db.rpc("get_project_ids_overview", rpcArgs);
+    const { data, error } = await db.rpc("get_project_ids_overview", {
+      ...rpcArgs,
+      p_label_filters: args.labelFilters ?? {},
+    });
     if (error) return { ok: false, error };
 
     const rows = (data ?? []) as { id: string; user_id: string }[];
@@ -506,11 +517,12 @@ export async function getProjectDetail(
 
   // Paged: an unpaged read stopped at max_rows, so a project past 1000
   // documents silently lost the rest from its detail payload.
-  const [docsResult, foldersResult] = await Promise.all([
+  const [docsResult, foldersResult, labelsResult] = await Promise.all([
     loadProjectDirectoryChildren(db, "documents", [projectId]),
     loadProjectDirectoryChildren(db, "project_subfolders", [projectId]),
+    loadProjectLabels(db, projectId),
   ]);
-  const childError = docsResult.error ?? foldersResult.error;
+  const childError = docsResult.error ?? foldersResult.error ?? labelsResult.error;
   if (childError) return { ok: false, kind: "db_error", error: childError };
   const folderData = foldersResult.data;
   const docsTyped = docsResult.data as unknown as {
@@ -540,6 +552,7 @@ export async function getProjectDetail(
       owner_email: creatorContact?.email ?? null,
       owner_display_name: creatorContact?.display_name ?? null,
       admin_contacts: adminContacts,
+      labels: labelsResult.labels,
       documents: docsTyped,
       folders: folderData ?? [],
     },
@@ -669,6 +682,9 @@ export async function updateProject(
   },
 ): Promise<UpdateProjectResult> {
   const { projectId, userId, userEmail, body } = args;
+  const labelChange = "labels" in body ? normalizeProjectLabels(body.labels) : undefined;
+  if (labelChange && !labelChange.ok) return labelChange;
+
   const updates: Record<string, unknown> = {};
   if ("name" in body) {
     if (typeof body.name !== "string" || !body.name.trim())
@@ -706,21 +722,35 @@ export async function updateProject(
   if (requestedVisibility.visibility)
     updates.visibility = requestedVisibility.visibility;
 
-  const { data, error } = await db
-    .from("projects")
-    .update({ ...updates, updated_at: new Date().toISOString() })
-    .eq("id", projectId)
-    .select("*")
-    .single();
-  if (error || !data) return { ok: false, kind: "not_found" };
+  const updateResult = labelChange
+    ? await db.rpc("set_project_labels", {
+        p_project_id: projectId,
+        p_user_id: userId,
+        p_user_email: userEmail?.trim().toLowerCase() ?? null,
+        p_labels: labelChange.labels,
+        p_project_updates: updates,
+      })
+    : await db
+        .from("projects")
+        .update({ ...updates, updated_at: new Date().toISOString() })
+        .eq("id", projectId)
+        .select("*")
+        .single();
+  if (labelChange && updateResult.error)
+    return { ok: false, kind: "db_error", error: updateResult.error };
+  const row = Array.isArray(updateResult.data) ? updateResult.data[0] : updateResult.data;
+  if (updateResult.error || !row) return { ok: false, kind: "not_found" };
+  const replacement = labelChange ? row as { project_data: Record<string, unknown>; labels: ProjectLabel[] } : null;
+  const data = replacement ? replacement.project_data : row;
 
   // Paged: an unpaged read stopped at max_rows, so a project past 1000
   // documents silently lost the rest from its detail payload.
-  const [docsResult, foldersResult] = await Promise.all([
+  const [docsResult, foldersResult, labelsResult] = await Promise.all([
     loadProjectDirectoryChildren(db, "documents", [projectId]),
     loadProjectDirectoryChildren(db, "project_subfolders", [projectId]),
+    replacement ? { labels: replacement.labels, error: null } : loadProjectLabels(db, projectId),
   ]);
-  const childError = docsResult.error ?? foldersResult.error;
+  const childError = docsResult.error ?? foldersResult.error ?? labelsResult.error;
   if (childError) return { ok: false, kind: "db_error", error: childError };
   const folderData = foldersResult.data;
   const docsTyped = docsResult.data as unknown as {
@@ -739,6 +769,7 @@ export async function updateProject(
     ok: true,
     body: {
       ...withMemory.rows[0],
+      labels: labelsResult.labels,
       documents: docsTyped,
       folders: folderData ?? [],
     },

@@ -12,6 +12,11 @@ export type ProjectScope =
     | "public"
     | "nonpublic";
 
+// The practice area already travels through the legacy p_practice argument.
+export const PROJECT_LABEL_FILTER_KEYS = ["jurisdiction", "work_type"] as const;
+export const PROJECT_LABEL_DIMENSION_KEYS = ["practice_area", ...PROJECT_LABEL_FILTER_KEYS] as const;
+export type ProjectLabelFilters = Partial<Record<(typeof PROJECT_LABEL_FILTER_KEYS)[number], string>>;
+
 export function parseProjectScope(value: unknown): ProjectScope {
     if (
         value === "mine" ||

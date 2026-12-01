@@ -92,8 +92,12 @@ export async function probeKeyVault(): Promise<void> {
     }
 }
 
-export function flushConfigCache(): void {
-    cache.clear();
+export function flushConfigCache(secretNames?: readonly string[]): void {
+    if (!secretNames) {
+        cache.clear();
+        return;
+    }
+    for (const name of secretNames) cache.delete(name);
 }
 
 // Write `value` to the named KV secret AND invalidate the cache so the

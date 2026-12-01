@@ -54,22 +54,23 @@ describe("organisation model providers", () => {
         expect(screen.queryByRole("button", { name: /^Save$/ })).not.toBeInTheDocument();
         expect(screen.queryByRole("button", { name: /^Clear$/ })).not.toBeInTheDocument();
     });
-    it("shows TokenJuice and Meta read-only: status, a route to /install, no key input or switch", async () => {
+    it("shows Meta first and read-only: status, a route to /install, no key input or switch", async () => {
         server.use(http.get("*/api/user/profile", () => HttpResponse.json(profileWith({
             ...STATUS,
-            tokenjuice: true,
-            meta: false,
-            sources: { ...STATUS.sources, tokenjuice: "env", meta: null },
+            meta: true,
+            sources: { ...STATUS.sources, meta: "env" },
         }))));
         const user = userEvent.setup();
         renderPage();
-        const manage = await screen.findByRole("button", { name: "Manage TokenJuice" });
-        expect(screen.queryByRole("switch", { name: "TokenJuice provider" })).not.toBeInTheDocument();
+        const manage = await screen.findByRole("button", { name: "Manage Meta (Muse)" });
+        expect(screen.getAllByRole("button", { name: /^Manage / })[0]).toBe(manage);
+        expect(screen.queryByRole("button", { name: /TokenJuice/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole("switch", { name: "Meta (Muse) provider" })).not.toBeInTheDocument();
         expect(screen.getByText("Configured")).toBeInTheDocument();
         await user.click(manage);
         expect(screen.getByRole("link", { name: "Open organisation setup" }))
             .toHaveAttribute("href", expect.stringContaining("/install"));
-        expect(screen.queryByRole("switch", { name: "Use TokenJuice" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("switch", { name: "Use Meta (Muse)" })).not.toBeInTheDocument();
         expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
         expect(document.querySelector('input[type="password"]')).toBeNull();
         expect(screen.queryByRole("button", { name: /^Save$/ })).not.toBeInTheDocument();
@@ -125,7 +126,7 @@ describe("pooled organisation providers", () => {
         );
         const user = userEvent.setup();
         renderPage();
-        expect(await screen.findByText(/You may use your own key for: claude-sonnet-4-5/)).toBeVisible();
+        expect(await screen.findByText(/You can use your own key with claude-sonnet-4-5/)).toBeVisible();
         const claude = screen.getByRole("region", { name: "Anthropic (Claude) provider" });
         expect(within(screen.getByRole("region", { name: "OpenAI provider" }))
             .getByText(/Provided by your organisation/)).toBeVisible();
@@ -140,5 +141,32 @@ describe("pooled organisation providers", () => {
         await user.click(within(claude).getByRole("button", { name: "Save" }));
         expect(body).toEqual({ api_key: "sk-member" });
         expect(await within(claude).findByRole("button", { name: "Remove your Anthropic (Claude) key" })).toBeVisible();
+    });
+
+    it("lets a member choose and save a model returned by their own key", async () => {
+        let chosen: string[] = [];
+        server.use(
+            http.get("*/api/user/profile", () => HttpResponse.json({
+                ...profileWith(pooled(true)), claudeModels: chosen,
+            })),
+            http.get("*/api/models/claude/member-catalogue", () => HttpResponse.json({
+                models: [{ id: "personal-model", label: "Personal test model" }],
+            })),
+            http.put("*/api/models/claude/member-models", async ({ request }) => {
+                chosen = (await request.json() as { model_ids: string[] }).model_ids;
+                return HttpResponse.json({ models: chosen });
+            }),
+        );
+        const user = userEvent.setup();
+        renderPage();
+        await user.click(await screen.findByRole("button", { name: "Choose models" }));
+        const input = screen.getByRole("combobox", { name: "Anthropic models" });
+        await user.type(input, "arbitrary-model{Enter}");
+        expect(chosen).toEqual([]);
+        await user.clear(input);
+        await user.type(input, "Personal");
+        await user.click(await screen.findByRole("option", { name: /Personal test model/ }));
+        expect(await screen.findByRole("button", { name: "Remove personal-model" })).toBeVisible();
+        expect(chosen).toEqual(["personal-model"]);
     });
 });

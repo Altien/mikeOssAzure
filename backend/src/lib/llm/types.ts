@@ -21,7 +21,9 @@ export type Provider =
     | "vertex"
     | "xai"
     | "custom"
-    | "tokenjuice"
+    | "zai"
+    | "deepseek"
+    | "cohere"
     | "meta"
 ;
 
@@ -113,10 +115,10 @@ export type UserApiKeys = {
      */
     unusableProviders?: readonly string[];
     /**
-     * Pooled tenants: the member's own keys by provider. Used only for the
-     * models the tenant lists for member keys (llm/memberKeys.ts).
+     * The member's own keys by provider, for use with their saved models.
      */
     memberKeys?: Readonly<Record<string, string>>;
+    memberModelSelections?: Readonly<Record<string, readonly string[]>>;
     claude?: string | null;
     gemini?: string | null;
     openai?: string | null;
@@ -131,10 +133,11 @@ export type UserApiKeys = {
     /** A Google Cloud service-account key (the JSON file's contents). */
     vertex?: string | null;
     xai?: string | null;
+    zai?: string | null;
+    cohere?: string | null;
     /** The key for the user's own OpenAI-compatible endpoint. */
     custom?: string | null;
     /** Set only when key, base URL and model names are all configured. */
-    tokenjuice?: string | null;
     meta?: string | null;
     courtlistener?: string | null;
     azureOpenai?: AzureOpenaiSettings | null;
@@ -170,7 +173,7 @@ export type ApiKeyOrigin = "env" | "user" | "org";
 export type ApiKeyName = Exclude<
     keyof UserApiKeys,
     // Dev divergence (sync-log: 2ada45fb): memberKeys is a map of keys, not one key.
-    "disabledProviders" | "unusableProviders" | "providerSettings" | "keySources" | "memberKeys"
+    "disabledProviders" | "unusableProviders" | "providerSettings" | "keySources" | "memberKeys" | "memberModelSelections"
 >;
 
 export type ProviderSettings = {
@@ -179,7 +182,6 @@ export type ProviderSettings = {
     "azure-foundry"?: { endpoint: string } | null;
     vertex?: { location: string } | null;
     custom?: { baseUrl: string } | null;
-    tokenjuice?: { models: string[] } | null;
     meta?: { models: string[] } | null;
 };
 
@@ -250,6 +252,7 @@ export type LlmFeature =
     | "tabular"
     | "memory"
     | "playbook"
+    | "judge"
     | "skill-import"
     | "external-source"
     | "unspecified";

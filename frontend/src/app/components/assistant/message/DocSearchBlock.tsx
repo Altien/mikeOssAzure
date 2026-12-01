@@ -3,7 +3,7 @@ import type { DocumentSearchEvent } from "@mike/contracts";
 import { EventBlock } from "./EventBlocks";
 import { EventDisclosureButton, EventLabel } from "./EventDisclosure";
 
-/** A document search uses the timeline's disclosure and reveals only its match count. */
+/** A document search uses the timeline's disclosure. */
 export function DocSearchBlock({ event, isStreaming, interrupted, showConnector }: {
     event: DocumentSearchEvent;
     isStreaming?: boolean;
@@ -17,6 +17,7 @@ export function DocSearchBlock({ event, isStreaming, interrupted, showConnector 
         ["templates", "the template library"], ["document", "this document"],
     ]).get(event.scope) ?? "documents";
     const count = event.match_count ?? 0;
+    const linkedStatus = event.coverage?.linked?.status;
 
     return (
         <EventBlock showConnector={showConnector} isStreaming={isStreaming}
@@ -33,6 +34,8 @@ export function DocSearchBlock({ event, isStreaming, interrupted, showConnector 
                     label={<span className="[overflow-wrap:anywhere]">
                         {isStreaming ? "Searching" : event.error ? "Search failed in" : "Searched"}{" "}
                         {scope} for &ldquo;{event.query}&rdquo;
+                        {linkedStatus === "unavailable" && " (linked search unavailable)"}
+                        {linkedStatus === "incomplete" && " (linked search incomplete)"}
                     </span>}
                     isStreaming={isStreaming}
                 />

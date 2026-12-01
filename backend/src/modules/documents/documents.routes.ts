@@ -15,6 +15,8 @@ import { sendInternalError } from "../../lib/httpError";
 import { pipeToResponse } from "../../lib/pipeToResponse";
 import { setOperation } from "../../lib/observability/sentry";
 import { buildContentDisposition, createFileReadStream } from "../../lib/storage";
+import { CatalogueIslandError } from "../../lib/demoCatalogue/island";
+import { openVersionBytes } from "../../lib/demoCatalogue/versionContent";
 import { sendDocumentDisplay } from "../../lib/documentDisplay";
 import { contentTypeForDocumentType } from "../../lib/documentTypes";
 import { uniqueArchiveFilename } from "../../lib/zipExport";
@@ -107,7 +109,11 @@ documentsRouter.get("/:documentId/display", requireAuth, asyncRoute(async (req, 
     if (!result.ok) {
         if (result.kind === "error")
             return void sendInternalError(res, result.error);
-        return void res.status(404).json({ detail: result.detail });
+        return void res.status(result.kind === "unavailable" ? 503 : 404).json({ detail: result.detail });
+    }
+    if (result.linked) {
+        res.setHeader("Cache-Control", "private, no-store");
+        res.setHeader("Content-Security-Policy", "sandbox");
     }
     sendDocumentDisplay(res, result.display);
 }));
@@ -146,14 +152,32 @@ documentsRouter.get("/:documentId/file", (_req, res, next) => {
         "Content-Disposition",
         buildContentDisposition("inline", result.filename),
     );
-    const source = createFileReadStream(result.storagePath);
+    const linkedAbort = result.demoSource ? new AbortController() : null;
+    const abortLinkedRead = () => linkedAbort?.abort();
+    if (linkedAbort) {
+        res.setHeader("Content-Security-Policy", "sandbox");
+        res.once("close", abortLinkedRead);
+    }
+    const source = result.demoSource ? openVersionBytes(db, {
+        storage_path: result.storagePath, size_bytes: result.size, demo_source: result.demoSource,
+    }, linkedAbort?.signal) : createFileReadStream(result.storagePath);
     try {
         await pipeToResponse(source, res);
     } catch (error) {
         source.destroy();
         if (!res.headersSent && !res.destroyed) {
+            res.removeHeader("Content-Length");
+            res.removeHeader("Content-Disposition");
+            res.removeHeader("Content-Type");
+            if (error instanceof CatalogueIslandError) {
+                return void res.status(error.kind === "not_found" ? 404 : 503).json({
+                    detail: error.kind === "not_found" ? "Document not found" : "The demo catalogue is temporarily unavailable.",
+                });
+            }
             return void sendInternalError(res, error);
         }
+    } finally {
+        res.off("close", abortLinkedRead);
     }
 }));
 
@@ -201,8 +225,13 @@ documentsRouter.post("/download-zip", requireAuth, asyncRoute(async (req, res) =
     const JSZip = (await import("jszip")).default;
     const zip = new JSZip();
     const usedNames = new Set<string>();
+    const linkedAbort = result.entries.some(entry => entry.demoSource) ? new AbortController() : null;
+    const abortLinkedRead = () => linkedAbort?.abort();
+    if (linkedAbort) res.once("close", abortLinkedRead);
     const fileStreams = result.entries.map((entry) => {
-        const stream = createFileReadStream(entry.storagePath);
+        const stream = entry.demoSource ? openVersionBytes(db, {
+            storage_path: entry.storagePath, size_bytes: entry.size, demo_source: entry.demoSource,
+        }, linkedAbort?.signal) : createFileReadStream(entry.storagePath);
         zip.file(uniqueArchiveFilename(entry.filename, usedNames), stream, {
             compression: "STORE",
         });
@@ -227,6 +256,8 @@ documentsRouter.post("/download-zip", requireAuth, asyncRoute(async (req, res) =
         if (!res.headersSent && !res.destroyed) {
             return void sendInternalError(res, error);
         }
+    } finally {
+        res.off("close", abortLinkedRead);
     }
 }));
 

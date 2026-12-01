@@ -1,12 +1,13 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { downloadDocumentsZip, getDocumentUrl } from "@/app/lib/mikeApi";
+import { downloadDocumentsZip, getDocumentFile, getDocumentUrl } from "@/app/lib/mikeApi";
 import type { Document, Folder } from "@/app/components/shared/types";
 import { useExplorerDownload } from "./useExplorerDownload";
 
 vi.mock("@/app/lib/mikeApi", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/lib/mikeApi")>()),
     getDocumentUrl: vi.fn(),
+    getDocumentFile: vi.fn(),
     downloadDocumentsZip: vi.fn(),
 }));
 const documentFile = { id: "doc-1", filename: "Old-name.docx" } as Document;
@@ -62,6 +63,27 @@ describe("explorer downloads", () => {
                 filename: "Current-name.docx",
             },
         ]);
+        expect(result.current.downloading).toBe(false);
+    });
+
+    it("downloads a linked historical version through the authenticated file request", async () => {
+        const blob = new Blob(["original Word bytes"]);
+        vi.mocked(getDocumentUrl).mockResolvedValue({
+            url: "/api/single-documents/doc-1/file?version_id=v1",
+            filename: "Original.docx",
+            version_id: "v1",
+            authenticated_proxy: true,
+        });
+        vi.mocked(getDocumentFile).mockResolvedValue({ blob, filename: "Original.docx" });
+        const { result } = renderHook(() => useExplorerDownload());
+
+        await act(async () => {
+            await result.current.downloadDocument(documentFile, "v1");
+        });
+
+        expect(getDocumentFile).toHaveBeenCalledExactlyOnceWith("doc-1", "v1");
+        expect(URL.createObjectURL).toHaveBeenCalledExactlyOnceWith(blob);
+        expect(downloads).toEqual([{ href: "blob:archive", filename: "Original.docx" }]);
         expect(result.current.downloading).toBe(false);
     });
 

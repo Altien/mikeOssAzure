@@ -9,6 +9,7 @@ import {
 } from "../modelSelection";
 import { resetModelRegistryCache } from "../llm/registry";
 import type { Db } from "../supabase";
+import { makeFakeDb } from "../../test/helpers/fakeDb";
 
 const routerModels = {
     openrouter: ["anthropic/claude-sonnet-4.5"],
@@ -196,7 +197,9 @@ describe("resolveEffectiveReasoningLevel", () => {
 });
 
 describe("resolveEffectiveChatModel", () => {
-    const db = {} as Db;
+    const db = makeFakeDb(() => ({
+        data: ["gpt-6-luna", "claude-fable-5-1", "gemini-3.8-flash"].map((model_id) => ({ model_id })),
+    })).db as unknown as Db;
 
     it("uses an explicit request before persisted values", async () => {
         await expect(

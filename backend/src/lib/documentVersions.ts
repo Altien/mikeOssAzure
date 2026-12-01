@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { selectAllByKey, selectInBatches } from "./batchedQuery";
 import type { Db } from "./supabase";
+import type { DemoSource } from "./demoCatalogue/island";
 
 type Supa = Db;
 
@@ -28,6 +29,7 @@ interface DocRow {
 }
 
 interface VersionPathRow extends DocRow {
+    demo_source?: DemoSource | null;
     /** API/client alias for document_versions.filename of the active version. */
     filename?: string | null;
     /** Source revision, included only for callers that request it. */
@@ -50,6 +52,7 @@ interface VersionPathRow extends DocRow {
 }
 
 export interface ActiveVersion {
+    demo_source?: DemoSource;
     text_revision?: string;
     id: string;
     storage_path: string;
@@ -90,7 +93,7 @@ export async function loadActiveVersion(
     const { data: v } = await db
         .from("document_versions")
         .select(
-            "id, document_id, storage_path, pdf_storage_path, version_number, filename, source, file_type, size_bytes, page_count, textless_page_count, text_revision",
+            "id, document_id, storage_path, pdf_storage_path, version_number, filename, source, file_type, size_bytes, page_count, textless_page_count, text_revision, demo_source",
         )
         .eq("id", targetVersionId)
         .is("deleted_at", null)
@@ -98,6 +101,7 @@ export async function loadActiveVersion(
     if (!v || v.document_id !== documentId || !v.storage_path) return null;
     return {
         id: v.id as string,
+        ...(v.demo_source ? { demo_source: v.demo_source as DemoSource } : {}),
         ...(typeof v.text_revision === "string" ? { text_revision: v.text_revision } : {}),
         storage_path: v.storage_path as string,
         pdf_storage_path: (v.pdf_storage_path as string | null) ?? null,
@@ -143,6 +147,7 @@ export async function attachActiveVersionPaths<T extends VersionPathRow>(
     db: Supa,
     docs: T[],
     includeTextRevision = false,
+    includeDemoSource = false,
 ): Promise<T[]> {
     if (docs.length === 0) return docs;
     const versionIds = docs
@@ -172,7 +177,8 @@ export async function attachActiveVersionPaths<T extends VersionPathRow>(
             db
                 .from("document_versions")
                 .select(
-                    "id, storage_path, pdf_storage_path, version_number, filename, source, file_type, size_bytes, page_count, textless_page_count, content_sha256, text_revision",
+                    "id, storage_path, pdf_storage_path, version_number, filename, source, file_type, size_bytes, page_count, textless_page_count, content_sha256, text_revision" +
+                  (includeDemoSource ? ", demo_source" : ""),
                 )
                 .in("id", batch)
                 .is("deleted_at", null),
@@ -191,9 +197,10 @@ export async function attachActiveVersionPaths<T extends VersionPathRow>(
             textless_page_count: number | null;
             text_revision?: string;
             content_sha256: string | null;
+            demo_source?: DemoSource | null;
         }
     >();
-    for (const r of (rows ?? []) as {
+    for (const r of (rows ?? []) as unknown as {
         id: string;
         storage_path: string | null;
         pdf_storage_path: string | null;
@@ -206,6 +213,7 @@ export async function attachActiveVersionPaths<T extends VersionPathRow>(
         textless_page_count: number | null;
         text_revision?: string;
         content_sha256: string | null;
+        demo_source?: DemoSource | null;
     }[]) {
         byId.set(r.id, {
             text_revision: r.text_revision,
@@ -219,6 +227,7 @@ export async function attachActiveVersionPaths<T extends VersionPathRow>(
             page_count: r.page_count ?? null,
             textless_page_count: r.textless_page_count ?? null,
             content_sha256: r.content_sha256 ?? null,
+            demo_source: r.demo_source,
         });
     }
     for (const d of docs) {
@@ -234,6 +243,7 @@ export async function attachActiveVersionPaths<T extends VersionPathRow>(
         d.page_count = v?.page_count ?? null;
         d.textless_page_count = v?.textless_page_count ?? null;
         d.content_sha256 = v?.content_sha256 ?? null;
+        if (includeDemoSource && v?.demo_source) d.demo_source = v.demo_source;
     }
     return docs;
 }

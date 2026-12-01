@@ -6,6 +6,7 @@ import {
   completeInlineDocumentCleanup,
 } from "./documents.cleanupJobs";
 import { type Db } from "../../lib/supabase";
+import type { DemoSource } from "../../lib/demoCatalogue/versionContent";
 
 export type NewDocumentVersion = {
   id?: string;
@@ -29,6 +30,50 @@ export type DocumentVersionRecord = NewDocumentVersion & {
   deleted_at: string | null;
   edit_rows?: Array<{ id: string; change_id: string; deleted_text: string; inserted_text: string; context_before: string | null; context_after: string | null }>;
 };
+
+type CatalogueClaim = { p_job_id: string; p_attempt: number; p_token: string | null; p_document_index: number };
+
+/** Publish a linked base version and advance the worker's progress atomically. */
+export async function publishLinkedDemoDocument(db: Db, args: {
+  claim: CatalogueClaim;
+  folderId?: string;
+  version: Pick<NewDocumentVersion, "id" | "document_id" | "filename" | "file_type" | "size_bytes">;
+  demoSource: DemoSource;
+}): Promise<boolean> {
+  const { document_id, ...metadata } = args.version;
+  const { data, error } = await db.rpc("publish_linked_demo_document", {
+    ...args.claim, p_document_id: document_id, p_folder_id: args.folderId ?? null,
+    p_version: metadata, p_demo_source: args.demoSource,
+  });
+  if (error) throw error;
+  return data === true;
+}
+
+/** Persist responsibility for reclaiming bytes before the asynchronous copy. */
+export async function reserveCatalogueDocument(db: Db, claim: CatalogueClaim, storagePath: string): Promise<string | null> {
+  const { data, error } = await db.rpc("reserve_demo_catalogue_document", { ...claim, p_storage_path: storagePath });
+  if (error) throw error;
+  return typeof data === "string" ? data : null;
+}
+
+/** The worker's claim, the private destination, the version and progress are checked in one transaction. */
+export async function publishCatalogueDocument(db: Db, args: {
+  claim: CatalogueClaim;
+  cleanupId: string;
+  folderId?: string;
+  version: NewDocumentVersion;
+  text?: string;
+  conversion?: Record<string, unknown>;
+}): Promise<boolean> {
+  const { document_id, ...metadata } = args.version;
+  const { data, error } = await db.rpc("publish_demo_catalogue_document", {
+    ...args.claim, p_cleanup_id: args.cleanupId, p_document_id: document_id,
+    p_folder_id: args.folderId ?? null, p_version: metadata, p_text: args.text ?? null,
+    p_conversion: args.conversion ?? null,
+  });
+  if (error) throw error;
+  return data === true;
+}
 
 /**
  * Trusted persistence operation. The caller must authorize the destination

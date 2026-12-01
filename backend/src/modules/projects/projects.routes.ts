@@ -20,7 +20,7 @@ import {
   sendWorkspaceFailure,
 } from "../../lib/workspace";
 import { parseProjectSort } from "../../lib/sort";
-import { parseProjectScope } from "./projects.overview";
+import { parseProjectScope, PROJECT_LABEL_FILTER_KEYS, type ProjectLabelFilters } from "./projects.overview";
 import {
   getProjectsOverview,
   getProjectSummaries,
@@ -76,9 +76,19 @@ const PROJECT_PAGINATION_QUERY_KEYS = [
   "direction",
   "scope",
   "practice",
+  ...PROJECT_LABEL_FILTER_KEYS,
   "owner_user_id",
   "workspace",
 ];
+
+function parseProjectLabelFilters(query: Record<string, unknown>): ProjectLabelFilters {
+  const filters: ProjectLabelFilters = {};
+  for (const dimension of PROJECT_LABEL_FILTER_KEYS) {
+    const value = normalizeSearchTerm(query[dimension]);
+    if (value) filters[dimension] = value;
+  }
+  return filters;
+}
 
 projectsRouter.get("/", requireAuth, asyncRoute(async (req, res) => {
   const userId = res.locals.userId as string;
@@ -156,6 +166,7 @@ projectsRouter.get("/", requireAuth, asyncRoute(async (req, res) => {
           searchTerm: normalizeSearchTerm(req.query.search),
           sort: parseProjectSort(req.query as Record<string, unknown>),
           practice: normalizeSearchTerm(req.query.practice),
+          labelFilters: parseProjectLabelFilters(req.query),
           ownerUserId: normalizeSearchTerm(req.query.owner_user_id),
           workspace: workspace.workspace,
         }
@@ -271,6 +282,7 @@ projectsRouter.get("/ids", requireAuth, asyncRoute(async (req, res) => {
     scope: parseProjectScope(req.query.scope),
     searchTerm: normalizeSearchTerm(req.query.search),
     practice: normalizeSearchTerm(req.query.practice),
+    labelFilters: parseProjectLabelFilters(req.query),
     ownerUserId: normalizeSearchTerm(req.query.owner_user_id),
     workspace: workspace.workspace,
   });

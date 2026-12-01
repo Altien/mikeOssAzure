@@ -1,8 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render as renderElement, screen } from "@testing-library/react";
+import { cloneElement, type ComponentProps, type ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mergeConfiguredModelOptions, ModelToggle } from "./ModelToggle";
-import { underlyingProviderGroup } from "@mike/client";
+import { MODELS, modelGroupToProvider, underlyingProviderGroup, type RouterSelections } from "@mike/client";
 import type {
     ApiKeyState,
     ConfiguredModelOption,
@@ -27,6 +28,18 @@ vi.mock("@/app/contexts/WorkspaceContext", () => ({
     PERSONAL_WORKSPACE: "personal",
     useWorkspace: () => workspace,
 }));
+
+// The organisation has selected these models in tests of rendering and keyboard behaviour.
+function render(element: ReactElement<ComponentProps<typeof ModelToggle>>) {
+    const selections: Partial<RouterSelections> = {};
+    for (const { group, id } of MODELS) {
+        const provider = modelGroupToProvider(group);
+        if (provider !== "ollama" && provider !== "azureOpenai" && provider !== "meta") {
+            (selections[provider] ??= []).push(id);
+        }
+    }
+    return renderElement(cloneElement(element, { routerSelections: { ...selections, ...element.props.routerSelections } }));
+}
 
 beforeEach(() => {
     configuredModels.splice(0);
@@ -250,6 +263,14 @@ describe("ModelToggle responsive trigger", () => {
 });
 
 describe("ModelToggle availability states", () => {
+    it("offers only operator models when the organisation has no selections", async () => {
+        workspace.workspaceId = "org-1";
+        configuredModels.push({ id: "meta/muse", label: "Muse", group: "Meta (Muse)", location: "cloud", source: "Configured" });
+        renderElement(<ModelToggle value="meta/muse" onChange={vi.fn()} apiKeys={keys({ openai: true })} routerSelections={{}} />);
+        await userEvent.click(screen.getByRole("button", { name: "Choose model" }));
+        expect(screen.getAllByText("Muse").length).toBeGreaterThan(0);
+        expect(screen.queryByText("OpenAI")).not.toBeInTheDocument();
+    });
     it("offers an authenticated deployment-configured model", async () => {
         configuredModels.push({
             id: "local-qwen",
@@ -277,16 +298,16 @@ describe("ModelToggle availability states", () => {
 
     it("warns while a free managed model is selected and links to own-key settings", async () => {
         configuredModels.push({
-            id: "tokenjuice/free-model",
+            id: "meta/free-model",
             label: "free-model",
-            group: "TokenJuice",
+            group: "Meta (Muse)",
             location: "cloud",
             source: "Configured",
             free: true,
         });
         render(
             <ModelToggle
-                value="tokenjuice/free-model"
+                value="meta/free-model"
                 onChange={vi.fn()}
                 apiKeys={keys({})}
             />,

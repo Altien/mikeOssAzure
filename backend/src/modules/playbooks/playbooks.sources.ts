@@ -6,6 +6,7 @@
 import crypto from "node:crypto";
 import { createServerSupabase, type Db } from "../../lib/supabase";
 import { downloadFile, headFile, uploadFile } from "../../lib/storage";
+import { readVersionBytes } from "../../lib/demoCatalogue/versionContent";
 import { removePlaybookObjects } from "./playbooks.reporting";
 import { extractDocxBodyText } from "../../lib/docxTrackedChanges";
 import { extractPdfTextForModel } from "../../lib/pdfText";
@@ -218,7 +219,9 @@ export async function addPlaybookSourceFromDocument(
     playbookSourceFileType(source.filename);
   if (!fileType) throw new PlaybookRequestError("Add a .docx or .pdf file.");
   if (source.size > MAX_PLAYBOOK_SOURCE_FILE_BYTES) throw sizeError();
-  const bytes = await downloadFile(source.storagePath);
+  const bytes = await readVersionBytes(db, {
+    storage_path: source.storagePath, size_bytes: source.size, demo_source: source.demoSource,
+  });
   if (!bytes) throw new PlaybookRequestError("The document could not be read.");
   return storeSource(db, playbook, userId, {
     filename: source.filename,

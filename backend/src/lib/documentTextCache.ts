@@ -1,4 +1,6 @@
 import type { Db } from "./supabase";
+import { isLinkedVersionPath, readLinkedVersionText, type DemoSource } from "./demoCatalogue/versionContent";
+import { CatalogueIslandError } from "./demoCatalogue/island";
 
 export type VersionTextState = { revision: string; text: string | null; textlessPageCount: number };
 /** Trusted internal read: caller must authorize the document before calling.
@@ -7,11 +9,19 @@ export type VersionTextState = { revision: string; text: string | null; textless
  */
 export async function loadVersionTextState(db: Db, documentId: string, versionId: string, storagePath?: string): Promise<VersionTextState | null> {
     let query = db.from("document_versions")
-        .select("text_revision,document_version_texts(extractor_version,source_revision,status,text_content,textless_page_count)")
+        .select("storage_path,demo_source,text_revision,document_version_texts(extractor_version,source_revision,status,text_content,textless_page_count)")
         .eq("id", versionId).eq("document_id", documentId).is("deleted_at", null);
     if (storagePath) query = query.eq("storage_path", storagePath);
     const { data, error } = await query.maybeSingle();
     if (error || !data || typeof data.text_revision !== "string") return null;
+    if (typeof data.storage_path === "string" && isLinkedVersionPath(data.storage_path)) {
+        const source = data.demo_source as DemoSource | null;
+        if (!source) throw new CatalogueIslandError("not_found");
+        const current = await db.rpc("linked_demo_source_current", { p_version_id: versionId, p_demo_source: source });
+        if (current.error) throw current.error;
+        if (current.data !== true) throw new CatalogueIslandError("not_found");
+        return { revision: data.text_revision, text: await readLinkedVersionText(db, source), textlessPageCount: 0 };
+    }
     const joined = data.document_version_texts;
     const text = (Array.isArray(joined) ? joined[0] : joined) as {
         extractor_version?: number; source_revision?: string; status?: string; text_content?: string | null; textless_page_count?: number | null;

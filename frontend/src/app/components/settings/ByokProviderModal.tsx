@@ -32,8 +32,8 @@ export function ByokProviderModal({ provider, enabledToggle, store, onClose }: {
   const hasModelSelections = (ROUTER_SLUGS as readonly string[]).includes(provider.provider) && (!store || !!store.routerModels);
   const configured = store ? store.hasSavedKey : profile?.apiKeys[provider.provider]?.source != null;
   const installUrl = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:3001") + "/install";
-  // These two have no per-user switch or model selection (docs/direct-provider-models.md).
-  const administratorManaged = provider.provider === "tokenjuice" || provider.provider === "meta";
+  // No per-user switch or model selection (docs/direct-provider-models.md).
+  const administratorManaged = provider.provider === "meta";
   return (
     <Modal open onClose={onClose} breadcrumbs={[store?.breadcrumb ?? "Model Providers", provider.name]}
       size={hasModelSelections ? "md" : "sm"} className="h-auto max-h-[calc(100vh-2rem)]">

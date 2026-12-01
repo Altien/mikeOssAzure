@@ -10,7 +10,6 @@ import type { ApiKeyOwner, ApiKeyProvider, ApiKeyStatus } from "./types";
 export type SaveApiKeyResult =
     | { ok: true; status: ApiKeyStatus }
     | { ok: false; kind: "env_configured" }
-    | { ok: false; kind: "member_key_not_enabled" }
     | { ok: false; kind: "member_key_storage_unavailable" }
     | { ok: false; kind: "save_failed"; error: unknown };
 

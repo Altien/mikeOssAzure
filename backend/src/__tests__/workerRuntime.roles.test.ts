@@ -27,6 +27,7 @@ vi.mock("../jobs/registry", () => ({
 vi.mock("../lib/dbq/enqueue", () => ({ enqueueDbJob: vi.fn() }));
 vi.mock("../jobs/maintenance", () => ({
   runStaleWorkSweep: vi.fn(async () => ({ documents: 0, cells: 0 })),
+  runModelCatalogueSweep: vi.fn(async () => {}),
 }));
 vi.mock("../modules/uploads/uploads.service", () => ({
   startUploadProcessingWorkers: mocks.startUploads,

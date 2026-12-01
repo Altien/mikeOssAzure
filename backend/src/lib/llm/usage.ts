@@ -207,7 +207,7 @@ function defaultSink(event: LlmUsageEvent): LlmUsageSink {
 }
 
 let sink: LlmUsageSink | null = null;
-const pending = new Set<Promise<void>>();
+const pending = new Set<Promise<boolean>>();
 let lastWarnedAt = 0;
 
 /**
@@ -220,28 +220,30 @@ export function setLlmUsageSink(next: LlmUsageSink | null): LlmUsageSink | null 
   return previous;
 }
 
-/** Record one call. Never throws and never delays the caller. */
-export function recordLlmUsage(event: LlmUsageEvent): void {
+/** Record one call. Callers may ignore the non-rejecting recording acknowledgement. */
+export function recordLlmUsage(event: LlmUsageEvent): Promise<boolean> {
   let write: Promise<void>;
   try {
     write = (sink ?? defaultSink(event))(event);
   } catch (error) {
     write = Promise.reject(error);
   }
-  const tracked = write.catch((error: unknown) => {
+  const tracked = write.then(() => true, (error: unknown) => {
     if (event.creditReservationId) recordTenantMetric("tenant.credit_budget.settlement_failed");
     const now = Date.now();
-    if (now - lastWarnedAt < 60_000) return;
+    if (now - lastWarnedAt < 60_000) return false;
     lastWarnedAt = now;
     console.warn("[llm-usage] ledger write failed", safeErrorLog(error), {
       feature: event.feature,
       model: event.model,
     });
+    return false;
   });
   pending.add(tracked);
   void tracked.finally(() => pending.delete(tracked));
   // Tokens-per-minute bucket (issue 017); a no-op unless configured.
   void chargeTenantLlmTokens(event.inputTokens + event.outputTokens);
+  return tracked;
 }
 
 /** Wait for in-flight ledger writes (tests, graceful shutdown). */
@@ -266,15 +268,19 @@ export async function meterLlmCall<T>(
   run: (meter: LlmUsageMeter) => Promise<T>,
   abortSignal?: AbortSignal,
   budgetRequest?: { prompt: unknown; maxOutputTokens?: number },
+  onUsage?: (event: LlmUsageEvent, recorded: boolean) => void,
 ): Promise<T> {
   const reservation = budgetRequest ? await reserveTenantCredits(call, budgetRequest.prompt, budgetRequest.maxOutputTokens) : undefined;
   const meter = new LlmUsageMeter(call, reservation);
+  let outcome: LlmCallOutcome = "completed";
   try {
-    const result = await run(meter);
-    recordLlmUsage(meter.finish("completed"));
-    return result;
+    return await run(meter);
   } catch (error) {
-    recordLlmUsage(meter.finish(isAbort(error, abortSignal) ? "aborted" : "failed"));
+    outcome = isAbort(error, abortSignal) ? "aborted" : "failed";
     throw error;
+  } finally {
+    const event = meter.finish(outcome);
+    const recording = recordLlmUsage(event);
+    if (onUsage) onUsage(event, await recording);
   }
 }

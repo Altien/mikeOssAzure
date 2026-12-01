@@ -308,8 +308,8 @@ describe("a classified provider failure at the privacy boundary", () => {
       claude: true, gemini: true, openai: true, mistral: true, "openai-compatible": true,
       openrouter: true, vercel: true, "opencode-go": true, bedrock: true, azure: true,
       "azure-foundry": true, vertex: true, xai: true, custom: true,
-      // Dev's union (no ollama; kimi, azureOpenai, tokenjuice, meta added).
-      kimi: true, azureOpenai: true, tokenjuice: true, meta: true,
+      // Dev's union (no ollama; kimi, azureOpenai, meta added).
+      kimi: true, azureOpenai: true, meta: true,
     };
     for (const provider of Object.keys(adapters)) {
       const wrapped = toProviderStreamError(apiCallError(403), { ...gemini, keySource: "user", provider });

@@ -1,5 +1,7 @@
 "use client";
 
+import { MemberProviderKeys } from "@/app/components/settings/PersonalProviderKeys";
+
 import {
   useCallback,
   useEffect,
@@ -10,6 +12,7 @@ import {
 import Image from "next/image";
 import { FolderPlus, Plus, Scale } from "lucide-react";
 import { ConnectorSetupGuideLink } from "@/app/components/settings/ConnectorSetupGuideLink";
+import { DemoCatalogueConnector, useDemoCatalogueConnector } from "@/app/components/settings/DemoCatalogueConnector";
 import { NewCustomMcpModal } from "@/app/components/settings/NewCustomMcpModal";
 import {
   ConnectorCard,
@@ -418,6 +421,8 @@ function WorkspaceConnectors({
   /** The active organization's name, or null in Personal (or still loading). */
   organizationName: string | null;
 }) {
+  const catalogueConnector = useDemoCatalogueConnector(workspace);
+  const catalogueInstalled = catalogueConnector.settings?.enabled === true;
   const [connectors, setConnectors] = useState<McpConnectorSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -1327,6 +1332,7 @@ function WorkspaceConnectors({
 
   return (
     <div className="@container">
+      <MemberProviderKeys />
       <section aria-labelledby="installed-connectors-heading">
         <div className="mb-4 flex items-center justify-between gap-3">
           <SettingsHeading id="installed-connectors-heading">
@@ -1353,6 +1359,9 @@ function WorkspaceConnectors({
           aria-busy={initialLoading || undefined}
         >
           {initialLoading && <ConnectorListSkeleton />}
+          {!initialLoading && catalogueInstalled && (
+            <DemoCatalogueConnector key={catalogueConnector.key} connector={catalogueConnector} />
+          )}
           {!initialLoading && installedGoogle.map((connector) => (
             <ConnectorRow
               key={connector.provider}
@@ -1415,6 +1424,7 @@ function WorkspaceConnectors({
             !loading &&
             connectors.length === 0 &&
             installedGoogle.length === 0 &&
+            !catalogueInstalled &&
             !courtListener.installed && (
               <div className="@min-[32rem]:col-span-2">
                 <SettingsDescription>No connectors yet.</SettingsDescription>
@@ -1431,6 +1441,7 @@ function WorkspaceConnectors({
         {!initialLoading &&
           discoverGoogle.length === 0 &&
           !discoverCourtListener &&
+          (!catalogueConnector.offered || catalogueInstalled) &&
           discoverPresets.length === 0 && (
             <SettingsDescription>
               Every available connector is installed.
@@ -1441,6 +1452,11 @@ function WorkspaceConnectors({
           aria-busy={initialLoading || undefined}
         >
           {initialLoading && <ConnectorListSkeleton />}
+          {!initialLoading && catalogueConnector.offered && !catalogueInstalled && (
+            catalogueConnector.loading
+              ? <ConnectorCardSkeleton />
+              : <DemoCatalogueConnector key={catalogueConnector.key} connector={catalogueConnector} />
+          )}
           {!initialLoading && discoverGoogle.map((connector) => (
             <DiscoverCard
               key={connector.provider}

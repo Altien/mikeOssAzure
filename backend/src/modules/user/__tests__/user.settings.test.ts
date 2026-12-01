@@ -64,6 +64,8 @@ beforeEach(() => {
     // Personal unless a test says the work is in a team organization.
     loadWorkspacePreferences.mockResolvedValue(null);
     getEffectiveRouterModels.mockResolvedValue({
+        claude: ["claude-haiku-4-5", "claude-sonnet-5-5"],
+        openai: ["gpt-6-luna"],
         openrouter: ["allowed/model"],
         vercel: [],
         "opencode-go": [],
@@ -142,7 +144,7 @@ describe("getUserModelSettings router-model allowlist", () => {
         expect(settings.memory_curator_model).toBeNull();
     });
 
-    it("keeps first-party preferences untouched", async () => {
+    it("keeps first-party preferences that are in the saved selections", async () => {
         const settings = await getUserModelSettings(
             "user-1",
             profileDb({

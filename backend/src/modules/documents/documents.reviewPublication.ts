@@ -5,7 +5,8 @@ import { can, ensureDocAccess } from "../../lib/access";
 import { AppError } from "../../lib/appError";
 import { applyTrackedEdits, type EditInput } from "../../lib/docxTrackedChanges";
 import { contentSha256 } from "../../lib/documentVersions";
-import { deleteFileBestEffort, downloadFile, uploadFile } from "../../lib/storage";
+import { deleteFileBestEffort, uploadFile } from "../../lib/storage";
+import { readVersionBytes, type DemoSource } from "../../lib/demoCatalogue/versionContent";
 import type { Db } from "../../lib/supabase";
 import { profileAttributionName } from "../../lib/userLookup";
 import { processDocumentTextInline } from "./documents.indexing";
@@ -87,12 +88,12 @@ export async function prepareDocumentReviewEdits(db: Db, args: {
   if (!access.ok || !can(access.projectRole, "content.edit")) return null;
   if (doc.current_version_id !== args.expectedVersion.id) return null;
   const { data: source, error: sourceError } = await db.from("document_versions")
-    .select("id, document_id, storage_path, filename")
+    .select("id, document_id, storage_path, filename, size_bytes, demo_source")
     .eq("id", args.expectedVersion.id).eq("document_id", args.documentId)
     .is("deleted_at", null).maybeSingle();
   if (sourceError) throw sourceError;
   if (!source || source.storage_path !== args.expectedVersion.storagePath) return null;
-  const raw = await downloadFile(source.storage_path);
+  const raw = await readVersionBytes(db, { ...source, demo_source: source.demo_source as DemoSource | null });
   if (!raw) throw new Error("Review document bytes unavailable");
   const { data: profile, error: profileError } = await db.from("user_profiles")
     .select("display_name, email").eq("user_id", args.userId).maybeSingle();

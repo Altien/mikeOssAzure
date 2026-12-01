@@ -3,6 +3,7 @@ import { sealManifest } from "../../lib/manifestSigning";
 import { throwIfError } from "../../lib/serviceData";
 import { selectAllByKey, selectInBatches, sortRows, uniqueIds } from "../../lib/batchedQuery";
 import { loadMemoryExport } from "../../lib/memory/export";
+import { listProjectPrompts } from "../prompts/prompts.service";
 type Row = Record<string, unknown>;
 function nowStamp() { return new Date().toISOString().replace(/[:.]/g, "-"); }
 function idsFrom(rows: Row[], column = "id"): string[] { return uniqueIds(rows.map(row => typeof row[column] === "string" ? row[column] as string : null)); }
@@ -42,7 +43,10 @@ export async function buildProjectExportManifest(db: Db, projectId: string) {
         .single();
     await throwIfError(projectError, "Failed to export project");
 
-    const memory = await loadMemoryExport(db, "project", projectId);
+    const [memory, prompts] = await Promise.all([
+        loadMemoryExport(db, "project", projectId),
+        listProjectPrompts(db, projectId),
+    ]);
 
     const documents = sortRows(
         await selectAllByKey<Row>("project export documents", () =>
@@ -76,6 +80,7 @@ export async function buildProjectExportManifest(db: Db, projectId: string) {
         exported_at: new Date().toISOString(),
         project,
         memory,
+        prompts,
         documents: documents.map((doc) => ({
             id: doc.id,
             status: doc.status,

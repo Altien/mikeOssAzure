@@ -53,5 +53,21 @@ describe("cross-tenant canary route plan", () => {
     expect(fileRoute).toBeDefined();
     expect(EXEMPT_ROUTES).not.toHaveProperty(routeKey(fileRoute));
     expect(planCall(fileRoute, b, () => "fresh")).toMatchObject({ url: "/api/single-documents/id-document/file", targetsTenantB: true });
+    const promptRoute = routes.find(route => routeKey(route) === "PATCH /api/projects/:projectId/prompts/:promptId")!;
+    expect(planCall(promptRoute, b, () => "fresh")).toMatchObject({
+      url: "/api/projects/id-project/prompts/id-projectPrompt",
+      targetsTenantB: true,
+      body: { title: "canary", body: "Review this draft." },
+    });
+    const reorderRoute = routes.find(route => routeKey(route) === "PUT /api/projects/:projectId/prompts/reorder")!;
+    expect(planCall(reorderRoute, b, () => "fresh")).toMatchObject({
+      url: "/api/projects/id-project/prompts/reorder",
+      body: { promptIds: ["id-projectPrompt"] },
+    });
+    const judgePreview = routes.find(route => routeKey(route) === "GET /api/projects/:projectId/judgements/preview")!;
+    expect(planCall(judgePreview, b, () => "fresh")).toMatchObject({
+      url: "/api/projects/id-project/judgements/preview?chatId=id-projectChat&messageId=id-projectReply",
+      targetsTenantB: true,
+    });
   });
 });

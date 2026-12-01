@@ -5,12 +5,13 @@ import { reportSchemaOutOfDateOnce } from "../lib/schemaOutOfDate";
 import { runIsolated } from "../lib/dbq/jobScope";
 import { reportError, setOperation } from "../lib/observability/sentry";
 import type { Operation } from "../lib/observability/sentryPrivacy";
-import { runWithTenant } from "../lib/tenantContext";
+import { currentTenant, runWithTenant } from "../lib/tenantContext";
 import { getTenancyMode } from "../lib/tenancyMode";
 import { backfillDocumentText, sweepStaleProcessingDocuments } from "../modules/documents/documents.service";
 import { sweepStaleGeneratingCells } from "../modules/tabular/tabular.service";
 import { expireDepartureArchives, purgeExpiredOrganizations } from "../modules/orgs/orgs.service";
 import { purgeExpiredSubagentRuns } from "../modules/chat/chat.service";
+import { refreshTenantModels } from "../modules/models/models.service";
 import { log } from "../lib/log";
 
 /** Isolate timer-driven work just as the queue runner isolates each job. */
@@ -192,4 +193,13 @@ export async function runStaleWorkSweep(
     // A plain cross-tenant delete: no new rows, no storage.
     await runSweep("maintenance.subagent_runs", () => purgeExpiredSubagentRuns(db));
     return { documents: documents ?? 0, cells: cells ?? 0 };
+}
+
+export async function runModelCatalogueSweep(db: Db = createPlatformSupabase()): Promise<void> {
+    await runSweep("maintenance.model_catalog", async () =>
+        forEachTenant(await sweepableTenants(db), () => db, async () => {
+            const tenant = currentTenant();
+            if (tenant) await refreshTenantModels(db, tenant.tenantId);
+            return 0;
+        }));
 }

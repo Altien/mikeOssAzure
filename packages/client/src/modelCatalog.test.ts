@@ -272,8 +272,8 @@ describe("router Model Selections", () => {
         expect(isRouterModelSelected("bedrock/other", selections)).toBe(false);
         // "azure-foundry/" is not an "azure/" id.
         expect(isRouterModelSelected("azure-foundry/x", selections)).toBe(false);
-        // Models that do not go through a router are not gated here.
-        expect(isRouterModelSelected("claude-opus-5-5", selections)).toBe(true);
+        expect(isRouterModelSelected("claude-opus-5-5", selections)).toBe(false);
+        expect(isRouterModelSelected("meta/muse", selections)).toBe(true);
     });
 
     it("accepts a stored id only for a built-in, router or configured model", () => {

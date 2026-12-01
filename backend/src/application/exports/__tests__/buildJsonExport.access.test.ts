@@ -45,6 +45,7 @@ function fixtures(): Record<string, Row[]> {
         project_org_access_overrides: [{ project_id: "project-denied", org_id: "current-org", user_id: userId, role: "deny" }],
         projects,
         project_subfolders: projects.map((row) => ({ id: `folder-${row.id}`, project_id: row.id })),
+        project_prompts: projects.map((row) => ({ id: `prompt-${row.id}`, project_id: row.id })),
         workflows: [
             resource("workflow-personal"),
             resource("workflow-current", { org_id: "current-org" }),
@@ -89,6 +90,7 @@ describe("exports enforce current read access", () => {
         expect(personal.workspace).toEqual({ personal: true });
         expect(ids(personal.projects)).toEqual(["project-personal"]);
         expect(ids(personal.project_subfolders)).toEqual(["folder-project-personal"]);
+        expect(ids(personal.project_prompts)).toEqual(["prompt-project-personal"]);
         expect(ids(personal.workflows)).toEqual(["workflow-personal"]);
         expect(ids(personal.documents)).toEqual(["document-personal"]);
         expect(ids(personal.document_versions)).toEqual(["version-document-personal"]);
@@ -105,6 +107,7 @@ describe("exports enforce current read access", () => {
         expect(firm.workspace).toEqual({ organization_id: "current-org" });
         expect(ids(firm.projects)).toEqual(["project-current"]);
         expect(ids(firm.project_subfolders)).toEqual(["folder-project-current"]);
+        expect(ids(firm.project_prompts)).toEqual(["prompt-project-current"]);
         expect(ids(firm.workflows)).toEqual(["workflow-current"]);
         expect(ids(firm.documents)).toEqual(["document-current", "document-current-project"]);
         expect(ids(firm.document_versions)).toEqual(["version-document-current", "version-document-current-project"]);

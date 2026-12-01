@@ -15,10 +15,16 @@ import {
     getAllOrgRouterModels,
     getEffectiveRouterModels,
     replaceOrgRouterModels,
+    routerCatalogId,
     type RouterModelSelections,
     type RouterSlug,
 } from "../../lib/routerModels";
-import type { Db } from "../../lib/supabase";
+import { createPlatformSupabase, type Db } from "../../lib/supabase";
+import { currentTenant } from "../../lib/tenantContext";
+import { getTenancyMode } from "../../lib/tenancyMode";
+import { getTenantSettings, type MemberKeyPolicy } from "../../lib/tenantSettings";
+import { isMemberKeyProvider, listedMemberModels, MEMBER_KEY_PROVIDERS, memberKeyPolicy } from "../../lib/llm/memberKeys";
+import { catalogAppModelId } from "../../lib/llm/models";
 import {
     getApiKeyStatusFor,
     getEffectiveApiKeyStatus,
@@ -50,6 +56,9 @@ export type OrgApiKeySettings = {
     /** Whether the caller may change any of this. */
     can_manage: boolean;
     can_manage_models?: boolean;
+    can_manage_member_keys?: boolean;
+    member_key_policies?: Record<string, MemberKeyPolicy>;
+    member_key_models?: Partial<RouterModelSelections>;
     managed?: boolean;
 };
 
@@ -58,6 +67,7 @@ async function readSettings(
     orgId: string,
     userId: string,
     canManage: boolean,
+    installAdmin = false,
 ): Promise<OrgResult<{ settings: OrgApiKeySettings }>> {
     const { data, error } = await db
         .from("organizations")
@@ -74,6 +84,8 @@ async function readSettings(
                 getAllOrgRouterModels(orgId, db),
                 getEffectiveRouterModels(userId, orgId, db),
             ]);
+        const canManageMemberKeys = canManage && installAdmin && await getTenancyMode() === "single";
+        const governance = canManageMemberKeys ? await getTenantSettings({ fresh: true }) : null;
         return {
             ok: true,
             settings: {
@@ -83,6 +95,13 @@ async function readSettings(
                 effective_router_models: effectiveRouterModels,
                 can_manage: false,
                 can_manage_models: canManage,
+                ...(canManageMemberKeys ? {
+                    can_manage_member_keys: true,
+                    member_key_policies: Object.fromEntries(MEMBER_KEY_PROVIDERS.map((provider) => [provider, memberKeyPolicy(provider, governance)])),
+                    member_key_models: Object.fromEntries(MEMBER_KEY_PROVIDERS.map((provider) => [
+                        provider, listedMemberModels(provider, governance).map((id) => routerCatalogId(provider, id)),
+                    ])),
+                } : {}),
                 managed: true,
             },
         };
@@ -102,11 +121,11 @@ async function readSettings(
  */
 export async function getOrgApiKeySettings(
     db: Db,
-    params: { userId: string; orgId: string },
+    params: { userId: string; orgId: string; installAdmin?: boolean },
 ): Promise<OrgResult<{ settings: OrgApiKeySettings }>> {
     const role = await getOrgRole(params.userId, params.orgId, db);
     if (!role) return { ok: false, kind: "not_found" };
-    return readSettings(db, params.orgId, params.userId, isOrgAdmin(role));
+    return readSettings(db, params.orgId, params.userId, isOrgAdmin(role), params.installAdmin);
 }
 
 /**
@@ -173,6 +192,7 @@ export async function saveOrgRouterModels(
         orgId: string;
         provider: RouterSlug;
         modelIds: unknown;
+        installAdmin?: boolean;
     },
 ): Promise<OrgResult<{ settings: OrgApiKeySettings }>> {
     const role = await getOrgRole(params.actorId, params.orgId, db);
@@ -219,5 +239,35 @@ export async function saveOrgRouterModels(
             model_count: models.length,
         },
     });
-    return readSettings(db, params.orgId, params.actorId, true);
+    return readSettings(db, params.orgId, params.actorId, true, params.installAdmin);
+}
+
+export async function saveInstallMemberKeyPolicy(
+    db: Db,
+    params: { actorId: string; orgId: string; installAdmin: boolean; provider: string; mode: unknown; modelIds: unknown },
+): Promise<OrgResult<{ settings: OrgApiKeySettings }>> {
+    const role = await getOrgRole(params.actorId, params.orgId, db);
+    if (!role) return { ok: false, kind: "not_found" };
+    const tenantId = currentTenant()?.tenantId;
+    if (!tenantId || !isOrgAdmin(role) || !params.installAdmin || await getTenancyMode() !== "single") {
+        return { ok: false, kind: "forbidden" };
+    }
+    const { provider, mode, modelIds } = params;
+    if (!isMemberKeyProvider(provider) || (mode !== "off" && mode !== "listed" && mode !== "any")) {
+        return { ok: false, kind: "validation", detail: "Choose a supported provider and a member key policy." };
+    }
+    const models = modelIds === undefined ? null : normalizeRouterModels(modelIds, provider);
+    if (models && (!Array.isArray(modelIds) || modelIds.length !== models.length)) {
+        return { ok: false, kind: "validation", detail: "Choose up to 50 distinct model IDs." };
+    }
+    const { error } = await createPlatformSupabase().rpc("set_install_member_key_policy", {
+        p_tenant_id: tenantId, p_provider: provider, p_mode: mode,
+        p_models: models?.map((id) => catalogAppModelId(provider, id)) ?? null,
+    });
+    if (error) return { ok: false, kind: "db_error", detail: error.message };
+    await recordAudit(db, {
+        userId: params.actorId, action: "org.member_key_policy.updated", title: provider,
+        detail: { org_id: params.orgId, provider, mode },
+    });
+    return readSettings(db, params.orgId, params.actorId, true, true);
 }

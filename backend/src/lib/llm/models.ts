@@ -172,6 +172,13 @@ export function builtInModelIds(): string[] {
     return [...ALL_MODELS];
 }
 
+export const DIRECT_CATALOG_PROVIDERS = ["claude", "openai", "gemini", "mistral", "kimi"] as const;
+export type DirectCatalogProvider = (typeof DIRECT_CATALOG_PROVIDERS)[number];
+
+export function catalogAppModelId(provider: string, id: string): string {
+    return ALL_MODELS.has(id) && providerForModel(id) === provider ? id : `${provider}/${id}`;
+}
+
 // ---------------------------------------------------------------------------
 // Earlier-turn replay
 // ---------------------------------------------------------------------------
@@ -198,11 +205,22 @@ export function disownsReplayedToolRecord(model: string): boolean {
 // deferred; dev is an Azure deployment with no local model runtime. Keep dev's
 // behaviour during conflict resolution; do not re-enable this upstream feature
 // until the complete feature is intentionally adopted.
+/**
+ * Models that reason even though Mike sends them no reasoning setting, with the
+ * reasoning counted against the output limit. Meta (Muse): muse-spark-1.3 spent
+ * 198 of a 200-token limit reasoning and answered nothing (measured 2026-12-01).
+ */
+export function alwaysReasons(model: string): boolean {
+    return model.startsWith("meta/");
+}
+
 export function providerForModel(model: string): Provider {
     // Deployment-declared models win over the prefix rules so an operator can
     // name a self-hosted endpoint whatever they like.
     const configured = getConfiguredModel(model);
     if (configured) return configured.provider;
+    const direct = DIRECT_CATALOG_PROVIDERS.find((provider) => model.startsWith(`${provider}/`));
+    if (direct) return direct;
     if (model.startsWith("openrouter/")) return "openrouter";
     if (model.startsWith("vercel/")) return "vercel";
     if (model.startsWith("opencode-go/")) return "opencode-go";
@@ -211,8 +229,10 @@ export function providerForModel(model: string): Provider {
     if (model.startsWith("azure-foundry/")) return "azure-foundry";
     if (model.startsWith("vertex/")) return "vertex";
     if (model.startsWith("xai/")) return "xai";
+    if (model.startsWith("zai/")) return "zai";
+    if (model.startsWith("deepseek/")) return "deepseek";
+    if (model.startsWith("cohere/")) return "cohere";
     if (model.startsWith("custom/")) return "custom";
-    if (model.startsWith("tokenjuice/")) return "tokenjuice";
     if (model.startsWith("meta/")) return "meta";
     if (model.startsWith("claude")) return "claude";
     if (model.startsWith("gemini")) return "gemini";
@@ -233,7 +253,7 @@ export function isAllowedModelId(id: string): boolean {
 // Dev divergence: named by an administrator on /install. This is shape only;
 // resolveManagedModel (managedProviders.ts) decides whether the name may run.
 function isManagedModelShape(id: string): boolean {
-    const name = /^(?:tokenjuice|meta)\/(.+)$/.exec(id)?.[1];
+    const name = /^meta\/(.+)$/.exec(id)?.[1];
     return name !== undefined && isSafeAccountModelId("custom", name);
 }
 
@@ -270,22 +290,34 @@ export const LEGACY_MODEL_IDS: Record<string, string> = {
  * Mike accepts whatever id the user typed — subject to the grammar below.
  */
 export const ACCOUNT_MODEL_PREFIXES = [
+    ...DIRECT_CATALOG_PROVIDERS,
     "bedrock",
     "azure",
     "azure-foundry",
     "vertex",
     "xai",
+    "zai",
+    "deepseek",
+    "cohere",
     "custom",
 ] as const;
 export type AccountModelPrefix = (typeof ACCOUNT_MODEL_PREFIXES)[number];
 
 /** Each account-specific provider as the settings UI names it. */
 export const ACCOUNT_MODEL_LABELS: Record<AccountModelPrefix, string> = {
+    claude: "Anthropic",
+    openai: "OpenAI",
+    gemini: "Gemini",
+    mistral: "Mistral",
+    kimi: "Moonshot (Kimi)",
     bedrock: "Amazon Bedrock",
     azure: "Azure OpenAI",
     "azure-foundry": "Azure AI Foundry",
     vertex: "Google Vertex AI",
     xai: "xAI",
+    zai: "Z.ai",
+    deepseek: "DeepSeek",
+    cohere: "Cohere",
     custom: "OpenAI-compatible endpoint",
 };
 

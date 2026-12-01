@@ -7,7 +7,7 @@ import {
 } from "@mike/ui";
 import { getAzureModels, type ApiKeyStatus, type ConfiguredModelOption } from "../../api/mikeApi";
 import {
-  MODELS, mergeConfiguredModelOptions,
+  mergeConfiguredModelOptions,
   allRouterModelOptions,
   modelDisplayName,
   type ModelOption,
@@ -66,7 +66,6 @@ export function ModelToggle({
       source: "Azure OpenAI",
     }));
     return mergeConfiguredModelOptions(configuredModels, [
-      ...MODELS,
       ...routerOptions,
       ...localOptions,
     ]).filter(

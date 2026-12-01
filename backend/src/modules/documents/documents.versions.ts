@@ -14,10 +14,10 @@ import { createDocumentVersion } from "./documents.lifecycle";
 import { AppError } from "../../lib/appError";
 import { reportError } from "../../lib/observability/sentry";
 import {
-    downloadFile,
     uploadFile,
     versionStorageKey,
 } from "../../lib/storage";
+import { readVersionBytes } from "../../lib/demoCatalogue/versionContent";
 import { convertedPdfKey, docxToPdf } from "../../lib/convert";
 import { enqueueConversion } from "../../lib/queue/conversionQueue";
 import { contentSha256, loadActiveVersion } from "../../lib/documentVersions";
@@ -180,7 +180,7 @@ export async function createVersionFromDocument(
         };
     const sourceType = active.file_type ?? "";
 
-    const bytes = await downloadFile(active.storage_path);
+    const bytes = await readVersionBytes(db, active);
     if (!bytes)
         return {
             ok: false,

@@ -6,6 +6,7 @@ import {
   maxOutputTokensFor,
   COMPLETION_REASONING_HEADROOM_TOKENS,
   type AiSdkAdapterConfig,
+  type CompletionJsonSchema,
 } from "./aiSdk";
 import {
   azureClientTarget,
@@ -21,6 +22,7 @@ import { guardedFetch } from "../mcp/client";
 import { isBlockedDestinationError } from "../blockedDestination";
 import { localModelToleranceMiddleware } from "./localModelMiddleware";
 import { MANAGED_PROVIDERS, resolveManagedModel } from "./managedProviders";
+import { HOSTED_COMPATIBLE_PROVIDERS, isHostedCompatibleProvider } from "./hostedCompatible";
 import { ProviderConfigurationError, providerFailureResponse, type ProviderKeySource } from "./providerErrors";
 import {
   ACCOUNT_MODEL_LABELS,
@@ -33,6 +35,7 @@ import {
   isOpenCodeGoChatCompletionsModel,
   isOpenCodeGoMessagesModel,
   isSafeAccountModel,
+  alwaysReasons,
   normalizeReasoningLevelForModel,
   openCodeGoModelId,
   openRouterModelId,
@@ -61,6 +64,7 @@ import type {
 import {
   meterLlmCall,
   type LlmCallDescriptor,
+  type LlmUsageEvent,
   type LlmUsageMeter,
 } from "./usage";
 import { resolveSecret, resolveProviderSecret, resolveVercelApiKey } from "../envSecrets";
@@ -86,11 +90,15 @@ type CompleteProviderParams = {
   model: string;
   systemPrompt?: string;
   user: string;
+  prefixCache?: { length: number; key: string };
+  jsonSchema?: CompletionJsonSchema;
   maxTokens?: number;
   abortSignal?: AbortSignal;
   apiKeys?: UserApiKeys;
   reasoningEffort?: "none" | "low" | "high" | "max";
   feature?: LlmFeature;
+  maxRetries?: number;
+  onUsage?: (event: LlmUsageEvent, recorded: boolean) => void;
 };
 
 type RouterProvider = Extract<
@@ -247,7 +255,7 @@ async function createRouterAdapter(
     const { createOpenRouter } = await import("@openrouter/ai-sdk-provider");
     const openrouter = createOpenRouter({
       apiKey: key,
-      baseURL: OPENROUTER_BASE_URL,
+      baseURL: keySource === "user" ? "https://openrouter.ai/api/v1" : OPENROUTER_BASE_URL,
       compatibility: "strict",
       appName: "Mike",
       appUrl: process.env.FRONTEND_URL,
@@ -266,7 +274,7 @@ async function createRouterAdapter(
     const { createGateway } = await import("ai");
     const gateway = createGateway({
       apiKey: key,
-      ...(VERCEL_GATEWAY_BASE_URL ? { baseURL: VERCEL_GATEWAY_BASE_URL } : {}),
+      ...(keySource !== "user" && VERCEL_GATEWAY_BASE_URL ? { baseURL: VERCEL_GATEWAY_BASE_URL } : {}),
       fetch: aiSdkFetch,
     });
     return {
@@ -282,7 +290,7 @@ async function createRouterAdapter(
   const openCodeGo = createOpenAICompatible({
     name: "opencodeGo",
     apiKey: key,
-    baseURL: OPENCODE_GO_BASE_URL,
+    baseURL: keySource === "user" ? "https://opencode.ai/zen/go/v1" : OPENCODE_GO_BASE_URL,
     // Usage ledger (issue 015): ask for the final usage chunk when streaming.
     includeUsage: true,
     fetch: aiSdkFetch,
@@ -564,7 +572,7 @@ const MANAGED_ENDPOINT_BLOCKED_MESSAGE =
  */
 async function createManagedAdapter(model: string): Promise<AiSdkAdapterConfig> {
   const resolved = await resolveManagedModel(model);
-  if (!resolved.ok) throw new UserFacingError(resolved.detail);
+  if (!resolved.ok) throw new ProviderConfigurationError(resolved.detail);
   const guarded = await tenantSuppliesProvider(resolved.provider);
   const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible");
   const client = createOpenAICompatible({
@@ -610,7 +618,7 @@ async function createConfiguredAdapter(
   const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible");
   const apiKey = await apiKeyForConfiguredModel(configured, apiKeys);
   if (configuredModelRequiresApiKey(configured) && !apiKey) {
-    throw new Error(`${configured.label || configured.id} is not configured for this organisation. Ask an administrator to set its credential in /install.`);
+    throw new ProviderConfigurationError(`${configured.label || configured.id} is not configured for this organisation. Ask an administrator to set its credential in /install.`);
   }
   const client = createOpenAICompatible({
     name: configured.id,
@@ -687,7 +695,7 @@ function azureDeployment(model: string, settings?: UserApiKeys["azureOpenai"]): 
   const requested = model.startsWith("aoai:") ? model.slice(5).trim() : "";
   const deployment = requested && requested !== "default" ? requested :
     settings?.deployment?.trim() || process.env.AZURE_OPENAI_DEPLOYMENT?.trim();
-  if (!deployment) throw new Error("Azure OpenAI deployment missing. Pick a specific deployment or configure the organisation connection through /install.");
+  if (!deployment) throw new ProviderConfigurationError("Azure OpenAI deployment missing. Pick a specific deployment or configure the organisation connection through /install.");
   return deployment;
 }
 
@@ -696,7 +704,7 @@ async function createLegacyAzureAdapter(model: string, apiKeys?: UserApiKeys): P
   const endpoint = settings?.endpoint?.trim() || await resolveSecret("azure-openai-endpoint");
   const apiKey = settings?.apiKey?.trim() || await resolveSecret("azure-openai-api-key");
   const apiVersion = settings?.apiVersion?.trim() || await resolveSecret("azure-openai-api-version") || DEFAULT_AZURE_API_VERSION;
-  if (!endpoint || !apiKey) throw new Error("Azure OpenAI is not configured for this organisation. Ask an administrator to set its endpoint and API key in /install.");
+  if (!endpoint || !apiKey) throw new ProviderConfigurationError("Azure OpenAI is not configured for this organisation. Ask an administrator to set its endpoint and API key in /install.");
   const deployment = azureDeployment(model, settings ?? { endpoint, deployment: await resolveSecret("azure-openai-deployment") });
   const { createAzure } = await import("@ai-sdk/azure");
   const azure = createAzure({
@@ -733,6 +741,7 @@ async function buildProviderAdapter(
   // SDKs (Vertex) put the model id into the request URL unencoded, so a
   // malformed id must never reach an adapter, whatever path it came from.
   const accountPrefix = accountModelPrefix(model);
+  const directModelId = accountPrefix === provider ? model.slice(provider.length + 1) : model;
   if (accountPrefix === provider && !isSafeAccountModel(model)) {
     throw new ProviderConfigurationError(
       `This is not a valid ${ACCOUNT_MODEL_LABELS[accountPrefix]} model id. Choose a model saved in Model Providers.`,
@@ -743,7 +752,7 @@ async function buildProviderAdapter(
     return createAnthropicAdapter({
       provider,
       label: "Claude",
-      model,
+      model: directModelId,
       apiKey: await requiredKey("Anthropic", "anthropic-api-key", apiKeys?.claude),
       keySource: keySourceFor(apiKeys, "claude"),
       supportsReasoning: true,
@@ -759,7 +768,7 @@ async function buildProviderAdapter(
     return {
       provider,
       label: "Gemini",
-      model: google(model),
+      model: google(directModelId),
       modelId: model,
       keySource: keySourceFor(apiKeys, "gemini"),
     };
@@ -769,13 +778,13 @@ async function buildProviderAdapter(
     const { createOpenAI } = await import("@ai-sdk/openai");
     const openai = createOpenAI({
       apiKey: await requiredKey("OpenAI", "openai-api-key", apiKeys?.openai),
-      baseURL: (await resolveSecret("openai-base-url")) || undefined,
+      baseURL: keySourceFor(apiKeys, "openai") === "user" ? undefined : (await resolveSecret("openai-base-url")) || undefined,
       fetch: aiSdkFetch,
     });
     return {
       provider,
       label: "OpenAI",
-      model: nativeWebSearch || process.env.OPENAI_API_MODE?.trim().toLowerCase() === "responses" ? openai.responses(model) : openai.chat(model),
+      model: nativeWebSearch || process.env.OPENAI_API_MODE?.trim().toLowerCase() === "responses" ? openai.responses(directModelId) : openai.chat(directModelId),
       modelId: model,
       keySource: keySourceFor(apiKeys, "openai"),
       courtlistenerCitationReminder: true,
@@ -792,7 +801,7 @@ async function buildProviderAdapter(
     return {
       provider,
       label: "Mistral",
-      model: mistral(model),
+      model: mistral(directModelId),
       modelId: model,
       keySource: keySourceFor(apiKeys, "mistral"),
     };
@@ -810,7 +819,7 @@ async function buildProviderAdapter(
         model: openCodeGoModelId(model),
         apiKey: await routerKey(provider, apiKeys),
         keySource: keySourceFor(apiKeys, provider),
-        baseURL: OPENCODE_GO_BASE_URL,
+        baseURL: keySourceFor(apiKeys, provider) === "user" ? "https://opencode.ai/zen/go/v1" : OPENCODE_GO_BASE_URL,
         supportsReasoning: false,
       });
     }
@@ -827,7 +836,7 @@ async function buildProviderAdapter(
       includeUsage: true,
       fetch: aiSdkFetch,
     });
-    return { provider, label: "Kimi K3", model: kimi(model), modelId: model };
+    return { provider, label: "Kimi K3", model: kimi(directModelId), modelId: model, keySource: keySourceFor(apiKeys, "kimi") };
   }
   if (provider === "azureOpenai") return createLegacyAzureAdapter(model, apiKeys);
   if (provider === "bedrock") return createBedrockAdapter(model, apiKeys);
@@ -837,7 +846,7 @@ async function buildProviderAdapter(
   }
   if (provider === "vertex") return createVertexAdapter(model, apiKeys);
   if (provider === "custom") return createCustomEndpointAdapter(model, apiKeys);
-  if (provider === "tokenjuice" || provider === "meta") return createManagedAdapter(model);
+  if (provider === "meta") return createManagedAdapter(model);
 
   if (provider === "xai") {
     const { createXai } = await import("@ai-sdk/xai");
@@ -851,6 +860,27 @@ async function buildProviderAdapter(
       model: xai(xaiModelId(model)),
       modelId: model,
       keySource: keySourceFor(apiKeys, "xai"),
+    };
+  }
+
+  if (isHostedCompatibleProvider(provider)) {
+    const { label, baseUrl, keySecret } = HOSTED_COMPATIBLE_PROVIDERS[provider];
+    const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible");
+    const client = createOpenAICompatible({
+      name: provider,
+      apiKey: await requiredKey(label, keySecret, apiKeys?.[provider]),
+      baseURL: baseUrl,
+      // Usage ledger (issue 015): ask for the final usage chunk when streaming.
+      includeUsage: true,
+      fetch: aiSdkFetch,
+    });
+    return {
+      provider,
+      label,
+      model: client(model.slice(provider.length + 1)),
+      modelId: model,
+      keySource: keySourceFor(apiKeys, provider),
+      supportsReasoning: false,
     };
   }
 
@@ -881,13 +911,15 @@ async function llmCall(model: string, feature: LlmFeature | undefined, memberKey
   };
 }
 
-/** A tenant call keeps only the member's own key, and only for a listed model. */
+/** Apply a permitted member key without changing ownership of the shared key. */
 async function tenantCallKeys<P extends { model: string; apiKeys?: UserApiKeys }>(
   params: P,
 ): Promise<{ params: P; memberKey: boolean }> {
+  const member = await memberApiKeysFor(params.model, params.apiKeys, { failOnPolicyChange: true });
+  if (member) return { params: { ...params, apiKeys: member }, memberKey: true };
   if (!(await getTenantSettings())) return { params, memberKey: false };
-  const apiKeys = await memberApiKeysFor(params.model, params.apiKeys);
-  return { params: { ...params, apiKeys }, memberKey: !!apiKeys };
+  const disabledProviders = params.apiKeys?.disabledProviders;
+  return { params: { ...params, apiKeys: disabledProviders?.length ? { disabledProviders } : undefined }, memberKey: false };
 }
 
 export async function streamWithProvider(
@@ -1045,7 +1077,7 @@ export async function completeWithProvider(
   // Reserve what completeAiSdkText may ask for, reasoning headroom included.
   const requestedOutput = params.maxTokens ?? 512;
   const completionReasoning = normalizeReasoningLevelForModel(params.model, params.reasoningEffort ?? "none");
-  const reservedOutput = completionReasoning && completionReasoning !== "none"
+  const reservedOutput = alwaysReasons(params.model) || (completionReasoning && completionReasoning !== "none")
     ? requestedOutput + COMPLETION_REASONING_HEADROOM_TOKENS : requestedOutput;
   return meterLlmCall(
     await llmCall(params.model, params.feature, tenant.memberKey),
@@ -1057,5 +1089,6 @@ export async function completeWithProvider(
       ),
     params.abortSignal,
     { prompt: { system: params.systemPrompt, user: params.user }, maxOutputTokens: reservedOutput },
+    params.onUsage,
   );
 }

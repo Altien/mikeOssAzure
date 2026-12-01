@@ -567,6 +567,10 @@ export function useAssistantChat({
               chat_id: sendChatId,
               model,
               reasoning,
+              ...(message.promptId ? {
+                promptId: message.promptId,
+                promptUpdatedAt: message.promptUpdatedAt,
+              } : {}),
               displayed_doc: displayedDoc
                 ? {
                     filename: displayedDoc.filename,

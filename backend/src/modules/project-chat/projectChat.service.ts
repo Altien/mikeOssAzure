@@ -62,6 +62,7 @@ import {
 // this reaches chat via `chat.service` and re-exports the function by name —
 // the route imports everything it needs from its own service.
 import { updateChatTitle, type ChatWriteResult } from "../chat/chat.service";
+import { resolveProjectPromptProvenance } from "../prompts/prompts.service";
 import { log } from "../../lib/log";
 
 export { updateChatTitle };
@@ -96,6 +97,7 @@ export async function insertAssistantMessage(
         citations: unknown[];
         authorUserId: string;
         inputMessageId: string | null;
+        answerModel?: string;
     },
 ): Promise<ChatWriteResult> {
     const { error } = await db.from("chat_messages").insert({
@@ -106,6 +108,7 @@ export async function insertAssistantMessage(
         citations: args.citations.length ? args.citations : null,
         author_user_id: args.authorUserId,
         memory_input_message_id: args.inputMessageId,
+        ...(args.answerModel ? { answer_model: args.answerModel } : {}),
     });
 
     if (error) return { ok: false, error };
@@ -166,6 +169,7 @@ export async function prepareProjectChatStream(
         // user's answers are appended onto the previous assistant message
         // instead of being stored as a new user message.
         askInputsResponse: AskInputsResponseRequest | null;
+        promptSelection?: { promptId: string; promptUpdatedAt?: string };
         requestedModel: string | null | undefined;
         requestedReasoning:
             | ReturnType<typeof resolveEffectiveReasoningLevel>
@@ -304,6 +308,20 @@ export async function prepareProjectChatStream(
             detail: "You do not have permission to write in this project.",
         };
 
+    const lastUser = [...messages].reverse().find((m) => m.role === "user");
+    let promptProvenance: { prompt_id: string | null; prompt_updated_at: string | null } | undefined;
+    if (args.promptSelection) {
+        if (!lastUser || args.askInputsResponse) {
+            return { ok: false, status: 400, detail: "A project prompt requires a new user message" };
+        }
+        const provenance = await resolveProjectPromptProvenance(db, projectId, args.promptSelection);
+        if (!provenance.ok) {
+            if (provenance.kind === "error") return { ok: false, internal: true, error: provenance.error };
+            return { ok: false, status: 400, detail: provenance.detail };
+        }
+        promptProvenance = provenance.data ?? { prompt_id: null, prompt_updated_at: null };
+    }
+
     // A project chat draws on its project, and on attachments from the
     // project's own workspace. Checked before anything is written.
     try {
@@ -378,7 +396,6 @@ export async function prepareProjectChatStream(
         chatTitle = newChat.title;
     }
 
-    const lastUser = [...messages].reverse().find((m) => m.role === "user");
     let completedTurnPersisted = true;
     let memoryTurn: MemoryConversationTurn | null = null;
     let approvalEvents: McpToolEvent[] = [];
@@ -438,6 +455,7 @@ export async function prepareProjectChatStream(
                 files: lastUser.files ?? null,
                 workflow: lastUser.workflow ?? null,
                 author_user_id: userId,
+                ...promptProvenance,
             });
         if (userMessageError) {
             return { ok: false, internal: true, error: userMessageError };
