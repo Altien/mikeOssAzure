@@ -23,3 +23,5 @@ overrides:
   # GHSA-wq5f-xc86-pv6w (librsvg in sharp's prebuilt binary): Next and
   # wrangler/miniflare both resolve sharp; hold every copy at the patched line.
   sharp: ^0.35.5
+  # GHSA-ghv9-86vm-4v8m (upstream 6cd38f6d): hold cross-spawn at the patched line.
+  cross-spawn: ^7.1.2
