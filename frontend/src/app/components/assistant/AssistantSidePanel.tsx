@@ -133,6 +133,8 @@ export function adoptAssistantSidePanelVersion(
     },
 ): AssistantSidePanelTab[] {
     return tabs.map((tab) => {
+        // Dev: the authority-trace tab (dev-only kind) has no document.
+        if (tab.kind === "authority_trace") return tab;
         const shown = tab.document.version_id ?? null;
         if (
             tab.document.document_id !== adoption.documentId ||

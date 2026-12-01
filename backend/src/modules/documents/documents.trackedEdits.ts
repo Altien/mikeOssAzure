@@ -164,6 +164,14 @@ export async function applyTrackedEditsToDocument(params: {
     };
   }
 
+  const replay: DocEditReplay | null = steps && {
+    base_sha256: contentSha256(current.bytes),
+    result_sha256: contentSha256(editedBytes),
+    author: steps.author,
+    text_digest: steps.textDigest,
+    steps: steps.steps,
+  };
+
   const ab = editedBytes.buffer.slice(
     editedBytes.byteOffset,
     editedBytes.byteOffset + editedBytes.byteLength,
@@ -195,14 +203,20 @@ export async function applyTrackedEditsToDocument(params: {
     }
     const version = result.data;
     return { ok: true, version_id: version.id, version_number: version.version_number,
-      storage_path: stagedPath, errors,
+      storage_path: stagedPath, errors, replay,
       annotations: (version.edit_rows ?? []).map(row => {
         const source = changes.find(c => c.id === row.change_id);
         return { kind: "edit" as const, edit_id: row.id, document_id: documentId,
           version_id: version.id, version_number: version.version_number, change_id: row.change_id,
           del_w_id: source?.delId, ins_w_id: source?.insId, deleted_text: row.deleted_text ?? "",
           inserted_text: row.inserted_text ?? "", context_before: row.context_before ?? "",
-          context_after: row.context_after ?? "", reason: source?.reason, status: "pending" as const };
+          context_after: row.context_after ?? "", reason: source?.reason, status: "pending" as const,
+          // Dev (fenced review path): same op/w_ids/target_text/font fields as
+          // the ordinary path below (upstream 7b93e3ea), so cards resolve alike.
+          ...(source && source.op !== "replace" ? { op: source.op } : {}),
+          ...(source && source.wIds.length ? { w_ids: source.wIds } : {}),
+          ...(source?.targetText !== undefined ? { target_text: source.targetText } : {}),
+          ...(source?.font ? { font: source.font } : {}) };
       }),
     };
   }
@@ -349,12 +363,6 @@ export async function applyTrackedEditsToDocument(params: {
     storage_path: newPath,
     annotations,
     errors,
-    replay: steps && {
-      base_sha256: contentSha256(current.bytes),
-      result_sha256: contentSha256(editedBytes),
-      author: steps.author,
-      text_digest: steps.textDigest,
-      steps: steps.steps,
-    },
+    replay,
   };
 }
