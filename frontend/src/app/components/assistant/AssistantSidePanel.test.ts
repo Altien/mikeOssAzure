@@ -205,13 +205,14 @@ describe("adoptAssistantSidePanelVersion", () => {
     });
 
     it("moves the tab that was showing the edited version, keeping the rest of it", () => {
-        const [moved] = adoptAssistantSidePanelVersion([at("v1")], adoption);
+        // Dev: narrow past the dev-only AuthorityTraceTab member of the union.
+        const [moved] = adoptAssistantSidePanelVersion([at("v1")], adoption) as DocumentTab[];
         expect(moved.document).toMatchObject({ version_id: "v2", version_number: 2 });
         expect(moved.refetchKey).toBe(4);
     });
 
     it("moves a tab that was following the current version", () => {
-        const [moved] = adoptAssistantSidePanelVersion([at(null)], adoption);
+        const [moved] = adoptAssistantSidePanelVersion([at(null)], adoption) as DocumentTab[];
         expect(moved.document.version_id).toBe("v2");
     });
 
