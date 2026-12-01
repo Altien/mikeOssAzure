@@ -67,6 +67,7 @@ function catalogueDb() {
             case "demo_catalogue_organizations": return { data: { enabled: true } };
             case "enqueue_demo_catalogue_start": return { data: jobId };
             case "demo_catalogue_start_status": return { data: queued };
+            case "latest_demo_projects": return { data: [] };
             default: throw new Error(`Unexpected catalogue test query: ${table}`);
         }
     });
@@ -191,6 +192,16 @@ describe("Demo catalogue HTTP routes", () => {
             p_org_id: workspace, p_user_id: "member", p_task_id: taskId, p_task_version: 2, p_documents_total: 1,
         } }]);
         await request(app).get(route(`/start/${res.body.jobId}`)).set("Authorization", authorization).expect(200, queued);
+    });
+
+    it.each([
+        { scenario: "encoded", path: versionPath },
+        { scenario: "decoded by the ingress", path: `/tasks/${taskId}/versions/2` },
+    ])("previews a task whose slashes arrive $scenario", async ({ path }) => {
+        const res = await request(makeApp()).get(route(path)).set("Authorization", authorization).expect(200);
+
+        expect(res.body).toMatchObject({ id: taskId, taskVersion: 2, startedProjectId: null });
+        expect(mocks.islandFetch.mock.calls[0][0].pathname).toBe(`/v1${versionPath}`);
     });
 
     it.each(["fetch", "stream"] as const)("propagates a client disconnect during the island %s without reporting it", async phase => {

@@ -11,6 +11,7 @@ import { mutatePlaybookJob, playbookJobIdentity, PlaybookClaimLostError } from "
 // compilePlaybookImport), so two claims of one job cannot both record one.
 
 import { deleteFile, downloadFile } from "../../lib/storage";
+import { readVersionBytes } from "../../lib/demoCatalogue/versionContent";
 import { safeError } from "../../lib/safeError";
 import { setOperation } from "../../lib/observability/sentry";
 import { enqueueDbJob } from "../../lib/dbq/enqueue";
@@ -207,7 +208,9 @@ async function readImportFile(
     );
     if (payload.sourceStoragePath && payload.sourceStoragePath !== document.storagePath) throw new PlaybookRequestError("The source document changed. Import it again.", 409);
     if ((await findDocumentsOutsideWorkspace(db, [payload.documentId], payload.orgId, { includeWorkflowAssets: true })).length) throw new PlaybookRequestError("Choose a document from this workspace.", 409);
-    bytes = await downloadFile(document.storagePath);
+    bytes = await readVersionBytes(db, {
+      storage_path: document.storagePath, size_bytes: document.size, demo_source: document.demoSource,
+    });
   }
   if (!bytes)
     throw new PlaybookRequestError("The uploaded playbook could not be read.");

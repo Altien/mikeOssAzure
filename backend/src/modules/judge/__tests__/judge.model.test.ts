@@ -6,7 +6,7 @@ import type { Db } from "../../../lib/supabase";
 import { getTenancyMode } from "../../../lib/tenancyMode";
 import { tenantSuppliesProvider } from "../../../lib/tenantSettings";
 import { makeFakeDb } from "../../../test/helpers/fakeDb";
-import { estimateJudgeSeconds, estimateJudgeUsage, judgeModelSettings, parseJudgeVerdict } from "../judge.model";
+import { estimateJudgeSeconds, estimateJudgeUsage, judgeModelFor, judgeModelSettings, parseJudgeVerdict } from "../judge.model";
 import { updateJudgeSettings } from "../judge.settings";
 
 vi.mock("../../../lib/config", () => ({ getConfig: vi.fn() }));
@@ -73,6 +73,22 @@ describe("judge model configuration", () => {
 
     expect(await judgeModelSettings(fixture.db as unknown as Db)).toEqual({ judgeModel: null, managed: true });
     expect(fixture.calls).toEqual([]);
+  });
+
+  it("judges with the reply's own model when no judge model is configured", async () => {
+    vi.mocked(getTenancyMode).mockResolvedValue("pooled");
+    const db = makeFakeDb().db as unknown as Db;
+
+    expect(await judgeModelFor(db, "claude-sonnet-5-5")).toBe("claude-sonnet-5-5");
+    expect(await judgeModelFor(db, "ollama/not-supported")).toBeNull();
+    expect(await judgeModelFor(db, null)).toBeNull();
+  });
+
+  it("prefers the configured judge model over the reply's model", async () => {
+    vi.stubEnv("KEY_VAULT_NAME", "mock-vault");
+    vi.mocked(getConfig).mockResolvedValue("gpt-6-luna");
+
+    expect(await judgeModelFor(makeFakeDb().db as unknown as Db, "claude-sonnet-5-5")).toBe("gpt-6-luna");
   });
 
   it("keeps a Key Vault failure distinct from missing configuration", async () => {
@@ -145,9 +161,12 @@ describe("judge model estimates and response", () => {
   it("accepts a structured verdict and rejects invalid output without echoing it", () => {
     expect(parseJudgeVerdict('{"reasoning":" The response satisfies the condition. ","verdict":"pass"}'))
       .toEqual({ reasoning: "The response satisfies the condition.", verdict: "pass" });
-    expect(() => parseJudgeVerdict("Sensitive malformed output")).toThrow("The judge returned invalid JSON.");
+    expect(() => parseJudgeVerdict("Sensitive malformed output"))
+      .toThrow("The judge answered in prose instead of the required JSON verdict.");
+    expect(() => parseJudgeVerdict("Sensitive malformed output")).not.toThrow(/Sensitive/);
+    expect(() => parseJudgeVerdict("  ")).toThrow("The judge returned an empty answer.");
     expect(() => parseJudgeVerdict('{"reasoning":"Unclear","verdict":"maybe"}'))
-      .toThrow("The judge did not return a valid verdict and reasoning.");
+      .toThrow("The judge's answer had no pass or fail verdict with reasoning.");
   });
 
   it("uses the first balanced object when a text-only model adds prose or fences", () => {
@@ -156,6 +175,6 @@ describe("judge model estimates and response", () => {
     expect(parseJudgeVerdict(`Verdict follows:\n\x60\x60\x60json\n${JSON.stringify(first)}\n\x60\x60\x60\n${JSON.stringify(another)}`))
       .toEqual(first);
     expect(parseJudgeVerdict(`Unclosed example { then ${JSON.stringify(first)}`)).toEqual(first);
-    expect(() => parseJudgeVerdict('{"reasoning":"Unfinished')).toThrow("The judge returned invalid JSON.");
+    expect(() => parseJudgeVerdict('{"reasoning":"Unfinished')).toThrow("The judge's answer was cut off before its verdict.");
   });
 });

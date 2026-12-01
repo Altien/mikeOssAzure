@@ -6,7 +6,7 @@ import { importTaskJson, savePromptRubric } from "../judge.rubrics";
 
 vi.mock("../judge.model", async (importOriginal) => ({
     ...await importOriginal<typeof import("../judge.model")>(),
-    resolveJudgeModel: vi.fn(async () => "o3"),
+    judgeModelFor: vi.fn(async () => "o3"),
     estimateJudgeUsage: vi.fn(async () => ({ estimatedCost: "1.2", estimatedTokens: 1250 })),
     estimateJudgeSeconds: vi.fn(() => 7),
 }));

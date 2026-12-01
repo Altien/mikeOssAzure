@@ -5,6 +5,7 @@ import { makeFakeDb } from "../../../test/helpers/fakeDb";
 import type { Db, DbJob } from "../../../lib/dbq/types";
 import type { LlmUsageEvent } from "../../../lib/llm/usage";
 import { completeText } from "../../../lib/llm";
+import { EmptyCompletionError } from "../../../lib/llm/aiSdk";
 import { reportModelFailure } from "../../../lib/llm/providerFailureReport";
 import { currentRequestId } from "../../../lib/requestContext";
 import { TenantBudgetError } from "../../../lib/tenantCredits";
@@ -109,7 +110,7 @@ describe("judge reply job", () => {
     const [start, evidence, end] = user.slice(0, prefixCache?.length).split("\n");
     expect([start, end]).toEqual(["<evidence>", "</evidence>"]);
     expect(JSON.parse(evidence)).toEqual({
-      reply: injection.reply,
+      conversation: injection.reply,
       documents: [{ filename: injection.filename, text: injection.text }],
     });
     expect(user.slice(prefixCache?.length)).toMatch(/^<criterion>\n.*Contains an answer/);
@@ -166,7 +167,7 @@ describe("judge reply job", () => {
     const calls = vi.mocked(completeText).mock.calls.map(([input]) => input);
     const prefix = calls[0].user.slice(0, calls[0].prefixCache?.length);
     expect(JSON.parse(prefix.split("\n")[1])).toEqual({
-      reply: "Fixed assistant reply", documents: [{ filename: "Answer.docx", text: "Generated document evidence" }],
+      conversation: "Fixed assistant reply", documents: [{ filename: "Answer.docx", text: "Generated document evidence" }],
     });
     expect(calls.map((input) => input.user.slice(0, input.prefixCache?.length))).toEqual([prefix, prefix, prefix]);
     expect(calls[0].prefixCache?.key).toBe(job.id);
@@ -225,8 +226,46 @@ describe("judge reply job", () => {
     expect(fixture.writes("publish_judgement_result")).toEqual([expect.objectContaining({
       p_judgement_id: "judgement", p_claim_token: "claim", p_attempt: 1,
       p_verdict: "not_judged", p_tokens: 46, p_reservation_ids: ["first-reservation", "second-reservation"],
+      p_reasoning: "The judge model call failed on both attempts.",
     })]);
     expect(reportModelFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why when both answers were cut off before the verdict", async () => {
+    const fixture = fakeWork(1);
+    vi.mocked(completeText).mockResolvedValue('{"reasoning":"The memo identifies British Columbia law but');
+
+    await handleJudgeReply(fixture.db, job);
+
+    expect(fixture.writes("publish_judgement_result")).toEqual([expect.objectContaining({
+      p_verdict: "not_judged",
+      p_reasoning: "The judge's answer was cut off before its verdict. Both attempts failed.",
+    })]);
+  });
+
+  it("retries an answer the output limit cut short with four times the limit", async () => {
+    const fixture = fakeWork(1);
+    vi.mocked(completeText)
+      .mockRejectedValueOnce(new EmptyCompletionError("length"))
+      .mockResolvedValueOnce(pass);
+
+    await handleJudgeReply(fixture.db, job);
+
+    expect(vi.mocked(completeText).mock.calls.map(([input]) => input.maxTokens)).toEqual([2_048, 8_192]);
+    expect(fixture.writes("publish_judgement_result")).toEqual([expect.objectContaining({ p_verdict: "pass" })]);
+  });
+
+  it("asks for low reasoning and says when thinking used up the answer's tokens", async () => {
+    const fixture = fakeWork(1);
+    vi.mocked(completeText).mockRejectedValue(new EmptyCompletionError("length"));
+
+    await handleJudgeReply(fixture.db, job);
+
+    expect(vi.mocked(completeText).mock.calls[0][0].reasoningEffort).toBe("low");
+    expect(fixture.writes("publish_judgement_result")).toEqual([expect.objectContaining({
+      p_verdict: "not_judged",
+      p_reasoning: "The judge used all its output tokens before giving a verdict. Both attempts failed.",
+    })]);
   });
 
   it("defers pending snapshot text and publishes no verdict", async () => {

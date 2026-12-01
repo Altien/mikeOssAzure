@@ -83,7 +83,8 @@ import {
   resolveDocLabel,
   createDocLabelResolver,
 } from "../types";
-import { downloadFile, downloadFileIfAvailable, storageKey, uploadFile } from "../../../../lib/storage";
+import { downloadFileIfAvailable, storageKey, uploadFile } from "../../../../lib/storage";
+import { readVersionBytes } from "../../../../lib/demoCatalogue/versionContent";
 import { convertedPdfKey, docxToPdf } from "../../../../lib/convert";
 import { enqueueConversion } from "../../../../lib/queue/conversionQueue";
 import {
@@ -917,7 +918,7 @@ export async function runToolCalls(
         write,
         docIndex,
         db,
-        { readIdentity, textReadContext: { userId, userEmail: options.userEmail ?? null } },
+        { readIdentity, textReadContext: { userId, userEmail: options.userEmail ?? null }, signal: options.signal },
       );
       const filename = docStore.get(docId)?.filename;
       const documentId = docIndex?.[docId]?.document_id;
@@ -987,8 +988,9 @@ export async function runToolCalls(
         projectId: args.scope === "project" ? projectId : null,
         documentId: label ? docIndex?.[label]?.document_id : rawDocId,
         versionId: typeof args.version_id === "string" ? args.version_id : null,
-        limit, offset,
+        limit, offset, signal: options.signal,
       }).catch(internalFailure);
+      options.signal?.throwIfAborted();
       if (!result.ok) {
         const failure = documentSearchFailure(result);
         // Only a thrown database/storage error is ours to report. The model's
@@ -1093,6 +1095,8 @@ export async function runToolCalls(
         docIndex,
         db,
         readIdentity,
+        textReadContext: { userId, userEmail: options.userEmail },
+        signal: options.signal,
       });
       const filename = docInfo?.filename;
       if (filename) {
@@ -1163,7 +1167,7 @@ export async function runToolCalls(
           write,
           docIndex,
           db,
-          { readIdentity, textReadContext: { userId, userEmail: options.userEmail ?? null } },
+          { readIdentity, textReadContext: { userId, userEmail: options.userEmail ?? null }, signal: options.signal },
         );
         const filename = docStore.get(docId)?.filename ?? docId;
         if (readIdentity && turnReadState) {
@@ -1259,6 +1263,8 @@ export async function runToolCalls(
             ? undefined
             : await readDocumentContent(docId, docStore, write, docIndex, db, {
                 emitEvents: false,
+                textReadContext: { userId, userEmail: options.userEmail },
+                signal: options.signal,
               });
           // The review saves its suggestions as a new version.
           if (stopped()) break;
@@ -2356,9 +2362,9 @@ export async function runToolCalls(
             : null;
           const sourcePath = active?.storage_path ?? sourceInfo.storage_path;
           const sourcePdfPath = active?.pdf_storage_path ?? null;
-          const raw = await downloadFile(sourcePath);
+          const raw = await readVersionBytes(db, active ?? { storage_path: sourcePath }, options.signal);
           let pdfBytes = sourcePdfPath
-            ? await downloadFileIfAvailable(sourcePdfPath)
+            ? sourcePdfPath === sourcePath ? raw : await downloadFileIfAvailable(sourcePdfPath)
             : null;
           if (!raw) {
             fail("Could not read the source document's bytes from storage.");

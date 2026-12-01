@@ -22,6 +22,7 @@
 export {
     getDocument,
     deleteDocument,
+    ensureDocumentAccess,
 } from "./documents.access";
 
 export {
@@ -69,3 +70,4 @@ export { readCurrentLegacyDocumentText } from "./documents.legacyTextRead";
 export { getDocumentStatuses } from "./documents.status";
 
 export { prepareDocumentReviewEdits, publishDocumentReview, discardUnpublishedReviewUpload, DocumentReviewRetryableError } from "./documents.reviewPublication";
+export { publishLinkedDemoDocument } from "./documents.lifecycle";

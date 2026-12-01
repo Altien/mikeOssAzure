@@ -31,6 +31,8 @@ import { CatalogueTaskPreview } from "./CatalogueTaskPreview";
 import { isLargeDataRoom } from "./catalogueTaskSize";
 
 const PAGE_SIZE = 30;
+// Example titles are long: the name column takes the spare width, never less than the shared default.
+const NAME_COL_W = "min-w-[248px] sm:min-w-[292px] md:min-w-[332px] flex-1";
 const NO_FACETS = { practice_area: [], jurisdiction: [], work_type: [] };
 const NO_FILTERS: Record<ProjectLabelDimension, string | null> = {
     practice_area: null,
@@ -70,7 +72,7 @@ export function CatalogueExamples({ workspace, search }: { workspace: string; se
         <>
             <TableScrollArea header={
                 <TableHeaderRow>
-                    <TableStickyCell header>Name</TableStickyCell>
+                    <TableStickyCell header widthClassName={NAME_COL_W}>Name</TableStickyCell>
                     <TableHeaderCell className="ml-auto w-36">Creator</TableHeaderCell>
                     {PROJECT_LABEL_DIMENSION_KEYS.map((dimension) => (
                         <TableHeaderCell key={dimension} className="w-36 gap-1">
@@ -92,7 +94,7 @@ export function CatalogueExamples({ workspace, search }: { workspace: string; se
                     <TableBody>
                         {[0, 1, 2].map((row) => (
                             <TableRow key={row} interactive={false}>
-                                <TableStickyCell hover={false} bgClassName="bg-transparent"><SkeletonLine className="w-48" /></TableStickyCell>
+                                <TableStickyCell hover={false} bgClassName="bg-transparent" widthClassName={NAME_COL_W}><SkeletonLine className="w-48" /></TableStickyCell>
                                 <TableCell className="ml-auto w-36"><SkeletonLine className="w-20" /></TableCell>
                                 {PROJECT_LABEL_DIMENSION_KEYS.map((dimension) => (
                                     <TableCell key={dimension} className="w-36"><SkeletonLine className="w-20" /></TableCell>
@@ -152,8 +154,8 @@ function CatalogueTaskRow({ task, onPreview }: { task: DemoCatalogueTask; onPrev
     const large = isLargeDataRoom(task.documentCount);
     return (
         <TableRow onClick={onPreview}>
-            <TableStickyCell className="min-w-0 flex-col items-start justify-center">
-                <button type="button" className="truncate rounded text-left text-sm font-medium text-gray-950" title={task.title} onClick={(event) => {
+            <TableStickyCell widthClassName={NAME_COL_W} className="flex-col items-start justify-center">
+                <button type="button" className="max-w-full truncate rounded text-left text-sm font-medium text-gray-950" title={task.title} onClick={(event) => {
                     event.stopPropagation();
                     onPreview();
                 }}>

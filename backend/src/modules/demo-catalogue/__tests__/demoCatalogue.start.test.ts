@@ -45,7 +45,7 @@ const version = {
 };
 const savedPrompt = { id: "prompt-1", ...draft, updatedAt: "2026-11-28T10:00:00.000Z" };
 
-function database(options: { enabled?: boolean; member?: boolean; publish?: boolean } = {}) {
+function database(options: { enabled?: boolean; member?: boolean; publish?: boolean; legacyCopy?: boolean } = {}) {
     const jobs = new Map<string, Record<string, unknown>>();
     const projects = new Map<string, Record<string, unknown>>();
     const fake = makeFakeDb(call => {
@@ -71,7 +71,7 @@ function database(options: { enabled?: boolean; member?: boolean; publish?: bool
         }, rubric: { criteria: input.p_criteria } } };
         if (call.table === "resolve_project_folder_path") return { data: { folder_id: folderId } };
         if (call.table === "reserve_demo_catalogue_document") return { data: cleanupId };
-        if (call.table === "publish_demo_catalogue_document") {
+        if (["publish_demo_catalogue_document", "publish_linked_demo_document"].includes(call.table)) {
             if (options.publish === false) return { data: false };
             jobs.get(String(input.p_job_id))!.documents_done = Number(input.p_document_index) + 1;
             return { data: true };
@@ -81,14 +81,15 @@ function database(options: { enabled?: boolean; member?: boolean; publish?: bool
             jobs.set(id, {
                 org_id: input.p_org_id, user_id: input.p_user_id, task_id: input.p_task_id, task_version: input.p_task_version,
                 manifest_sha256: input.p_manifest_sha256, documents_done: 0, completed_at: null, project_id: null,
+                content_mode: options.legacyCopy ? null : "linked",
             });
             return { data: id };
         }
-        if (call.table === "advance_demo_catalogue_start") {
+        if (["advance_demo_catalogue_start", "finish_linked_demo_start"].includes(call.table)) {
             const input = call.payload as { p_job_id: string; p_prepared?: { projectId: string }; p_finish?: boolean };
             const state = jobs.get(input.p_job_id)!;
             if (input.p_prepared) Object.assign(state, { project_id: input.p_prepared.projectId, result: input.p_prepared });
-            if (input.p_finish) state.completed_at = "2026-11-28";
+            if (input.p_finish || call.table === "finish_linked_demo_start") state.completed_at = "2026-11-28";
             return { data: { ...state } };
         }
         if (call.table === "discard_failed_demo_catalogue_project") {
@@ -100,8 +101,10 @@ function database(options: { enabled?: boolean; member?: boolean; publish?: bool
     return { ...fake, db: fake.db as unknown as Db, jobs, projects };
 }
 
-function job(id: string) {
-    return { ...claim, kind: "demo_catalogue.start", id, payload: { userId: request.actor.userId, userEmail: request.actor.userEmail } } as DbJob;
+function job(id: string): DbJob {
+    return { ...claim, kind: "demo_catalogue.start", id, payload: { userId: request.actor.userId, userEmail: request.actor.userEmail },
+        max_attempts: 3, run_at: "2026-11-28", claimed_at: "2026-11-28", created_at: "2026-11-28",
+        finished_at: null, last_error: null, dedupe_key: null, result: null };
 }
 
 describe("starting demo projects with a fake catalogue island", () => {
@@ -137,7 +140,7 @@ describe("starting demo projects with a fake catalogue island", () => {
     });
     afterEach(() => vi.unstubAllEnvs());
 
-    it("copies the selected task version into a new private workspace project and repeats Start independently", async () => {
+    it("links immutable version metadata without reading source bytes and repeats Start independently", async () => {
         const fake = database();
         const signal = new AbortController().signal;
 
@@ -158,11 +161,31 @@ describe("starting demo projects with a fake catalogue island", () => {
         expect(fake.callsFor("resolve_project_folder_path", "rpc")[0].payload).toMatchObject({
             target_project_id: projectId, path_segments: ["Contracts", "Leases"], conflict_resolution: "reuse",
         });
-        expect(fake.callsFor("publish_demo_catalogue_document", "rpc")[0].payload).toMatchObject({
-            p_folder_id: folderId, p_token: claimToken, p_cleanup_id: cleanupId, p_text: "",
-            p_version: { filename: "Lease.pdf", content_sha256: "a".repeat(64), size_bytes: 3 },
+        const published = fake.callsFor("publish_linked_demo_document", "rpc");
+        expect(published[0].payload).toMatchObject({
+            p_folder_id: folderId, p_token: claimToken,
+            p_version: { filename: "Lease.pdf", file_type: "pdf", size_bytes: 3 },
+            p_demo_source: { taskId: task.id, taskVersion: 2, documentId: "file-a", sha256: "a".repeat(64),
+                textSha256: knownText.sha256, textFormatVersion: knownText.formatVersion, textSize: 0 },
         });
-        expect(mocks.copy).toHaveBeenCalledTimes(2);
+        expect(published[0].payload).not.toHaveProperty("p_text");
+        expect(published[0].payload).not.toHaveProperty("p_version.storage_path");
+        expect(mocks.fetch.mock.calls.map(([url]) => url.pathname)).toEqual(
+            Array(4).fill(`/v1/tasks/${encodeURIComponent(task.id)}/versions/2`),
+        );
+        expect(mocks.copy).not.toHaveBeenCalled();
+        expect(fake.callsFor("reserve_demo_catalogue_document", "rpc")).toHaveLength(0);
+        expect(fake.callsFor("finish_linked_demo_start", "rpc")).toHaveLength(2);
+    });
+
+    it("lets a job queued before linked metadata keep its copy lifecycle", async () => {
+        const fake = database({ legacyCopy: true });
+        await startCatalogueDemo(fake.db, request, task, new AbortController().signal);
+        await handleDemoCatalogueStart(fake.db, job(jobId));
+        expect(fake.callsFor("publish_demo_catalogue_document", "rpc")[0].payload).toMatchObject({
+            p_cleanup_id: cleanupId, p_text: "",
+        });
+        expect(mocks.copy).toHaveBeenCalledOnce();
     });
 
     it("deletes the private project after the runner records terminal failure", async () => {

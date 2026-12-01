@@ -1,8 +1,10 @@
 import { findDocumentsOutsideWorkspace } from "../../../../lib/documentWorkspace";
 import { loadVersionTextState, cachedTextForModel } from "../../../../lib/documentTextCache";
+import { isLinkedVersionPath } from "../../../../lib/demoCatalogue/versionContent";
 import {
   applyTrackedEditsToDocument,
   createDocumentVersion,
+  ensureDocumentAccess,
   loadCurrentVersionBytes,
   readStoredDocumentText,
   storedDocumentTextCurrent,
@@ -1221,6 +1223,7 @@ export async function readDocumentContent(
     emitEvents?: boolean;
     readIdentity?: Awaited<ReturnType<typeof getTurnReadIdentity>>;
     textReadContext?: { userId: string; userEmail?: string | null };
+    signal?: AbortSignal;
   },
 ): Promise<string> {
   const emitEvents = opts?.emitEvents ?? true;
@@ -1321,7 +1324,7 @@ export async function readDocumentContent(
         emitDocRead();
         return current ? cached.text : "Document could not be read.";
       }
-      const stored = await readStoredDocumentText(db, actor);
+      const stored = await readStoredDocumentText(db, { ...actor, ...(opts?.signal && { signal: opts.signal }) });
       if (!stored || stored.revision !== docInfo.search_source.revision || stored.status !== "ready") {
         emitDocRead();
         return "Document could not be read.";
@@ -1333,6 +1336,12 @@ export async function readDocumentContent(
       return remember(notice + (stored.text ?? ""));
     }
 
+    const linkedSource = isLinkedVersionPath(readIdentity?.storagePath ?? docInfo.storage_path);
+    if (linkedSource && (!db || !documentId || !opts?.textReadContext ||
+      !(await ensureDocumentAccess(documentId, opts.textReadContext.userId, opts.textReadContext.userEmail ?? undefined, db)).ok)) {
+      emitDocRead();
+      return "Document could not be read.";
+    }
     if (readIdentity && cached?.key === readIdentity.key) {
       emitDocRead();
       return cached.text;
@@ -1351,7 +1360,7 @@ export async function readDocumentContent(
       let raw: ArrayBuffer | null = null;
       let sourcePath = docInfo.storage_path;
       if (documentId && db) {
-        const current = await loadCurrentVersionBytes(documentId, db, versionId);
+        const current = await loadCurrentVersionBytes(documentId, db, versionId, opts?.signal);
         if (current) {
           raw = current.bytes.buffer.slice(
             current.bytes.byteOffset,
@@ -1367,7 +1376,7 @@ export async function readDocumentContent(
           );
         }
       }
-      if (!raw) {
+      if (!raw && !linkedSource) {
         raw = await downloadFileIfAvailable(docInfo.storage_path);
         if (raw) {
           devLog(
@@ -1453,7 +1462,7 @@ export async function readDocumentContent(
           text = cached;
         } else {
           text = await readIsolated("legacyOfficeText");
-          if (versionId && requiresLibreOfficeTextExtraction(fileType) && db) {
+          if (!linkedSource && versionId && requiresLibreOfficeTextExtraction(fileType) && db) {
             void enqueueDbJob(db, {
               kind: "document.precompute_text",
               payload: { versionId, storagePath: sourcePath, fileType },
@@ -1470,7 +1479,7 @@ export async function readDocumentContent(
           `[read_document] mammoth length=${text.length} for filename="${docInfo.filename}"`,
         );
       }
-      devLog(
+      if (!linkedSource) devLog(
         `[read_document] DONE filename="${docInfo.filename}" finalTextLength=${text.length} firstChars=${JSON.stringify(text.slice(0, 120))}`,
       );
       emitDocRead();
@@ -1711,6 +1720,8 @@ export async function findInDocumentContent(params: {
   docIndex?: DocIndex;
   db?: Db;
   readIdentity?: Awaited<ReturnType<typeof getTurnReadIdentity>>;
+  textReadContext?: { userId: string; userEmail?: string | null };
+  signal?: AbortSignal;
 }): Promise<string> {
   const {
     docLabel,
@@ -1763,7 +1774,7 @@ export async function findInDocumentContent(params: {
     write,
     docIndex,
     db,
-    { emitEvents: false, readIdentity },
+    { emitEvents: false, readIdentity, textReadContext: params.textReadContext, signal: params.signal },
   );
   if (!text || text === "Document could not be read.") {
     write(

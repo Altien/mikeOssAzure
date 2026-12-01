@@ -39,4 +39,8 @@ describe.skipIf(!adminUrl)("demo catalogue on a disposable PostgreSQL server", (
     it("enforces tenant and claim fences and publishes source text or normal extraction", async () => {
         await db.query(await readFile(path.resolve(__dirname, "../sql/demo-catalogue.sql"), "utf8"));
     });
+
+    it("searches local text and resolves only authorized linked versions at the project pin", async () => {
+        await db.query(await readFile(path.resolve(__dirname, "../sql/demo-catalogue-search.sql"), "utf8"));
+    });
 });

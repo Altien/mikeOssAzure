@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { downloadDocumentsZip, getDocumentUrl } from "@/app/lib/mikeApi";
+import { downloadDocumentFile } from "@/app/lib/downloadDocument";
 import { userFacingApiError } from "@/app/lib/userFacingError";
 import type { Document, Folder } from "@/app/components/shared/types";
 
@@ -28,6 +29,10 @@ export function useExplorerDownload() {
                 const file = await (target.versionId
                     ? getDocumentUrl(target.id, target.versionId)
                     : getDocumentUrl(target.id));
+                if (file.authenticated_proxy) {
+                    await downloadDocumentFile(target.id, file.version_id, file.filename || filename);
+                    return;
+                }
                 url = file.url;
                 filename = file.filename || filename;
             } else {

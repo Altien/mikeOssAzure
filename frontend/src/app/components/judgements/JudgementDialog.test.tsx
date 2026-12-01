@@ -82,9 +82,18 @@ describe("JudgementDialog", () => {
         expect(screen.getByRole("button", { name: "Run in background" })).toBeInTheDocument();
         await user.click(screen.getByRole("button", { name: "Cancel judgement" }));
         expect(await screen.findByRole("heading", { name: "Cancelled" })).toBeInTheDocument();
-        expect(screen.getByText("Not judged")).toBeInTheDocument();
-        expect(screen.getByText("Pass")).toBeInTheDocument();
+        expect(screen.getByText("Not judged", { selector: "span" })).toBeInTheDocument();
+        expect(screen.getByText("Pass", { selector: "span" })).toBeInTheDocument();
         expect(getJudgementResults).toHaveBeenCalledOnce();
+
+        const show = screen.getByRole("combobox", { name: "Show" });
+        await user.selectOptions(show, "not_judged");
+        expect(screen.getByText("Parties")).toBeInTheDocument();
+        expect(screen.queryByText("Key dates")).not.toBeInTheDocument();
+        await user.selectOptions(show, "fail");
+        expect(screen.getByText("No criteria match this filter.")).toBeInTheDocument();
+        await user.selectOptions(show, "all");
+        expect(screen.getByText("Key dates")).toBeInTheDocument();
     });
 
     it("polls status and asks only for results published after the previous page", async () => {
@@ -98,9 +107,9 @@ describe("JudgementDialog", () => {
             }] });
         render(<JudgementDialog projectId="project-1" target={{ judgementId: "run-1" }} onClose={vi.fn()} onChanged={vi.fn()} />);
 
-        expect(await screen.findByText("Pass")).toBeInTheDocument();
-        expect(await screen.findByText("Fail", { exact: true }, { timeout: 4_000 })).toBeInTheDocument();
-        expect(screen.getByText("Pass")).toBeInTheDocument();
+        expect(await screen.findByText("Pass", { selector: "span" })).toBeInTheDocument();
+        expect(await screen.findByText("Fail", { exact: true, selector: "span" }, { timeout: 4_000 })).toBeInTheDocument();
+        expect(screen.getByText("Pass", { selector: "span" })).toBeInTheDocument();
         expect(getJudgementStatus).toHaveBeenCalledTimes(2);
         expect(getJudgementResults).toHaveBeenNthCalledWith(1, "project-1", "run-1", "0", true, expect.any(AbortSignal));
         expect(getJudgementResults).toHaveBeenNthCalledWith(2, "project-1", "run-1", "5", false, expect.any(AbortSignal));

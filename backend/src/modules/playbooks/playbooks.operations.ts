@@ -1354,7 +1354,7 @@ export async function playbookImportDocument(
   userId: string,
   userEmail: string | null | undefined,
   documentId: string,
-): Promise<{ filename: string; size: number; storagePath: string }> {
+) {
   const source = await getFileStreamSource(
     documentId,
     userId,
@@ -1369,6 +1369,7 @@ export async function playbookImportDocument(
     filename: source.filename,
     size: source.size,
     storagePath: source.storagePath,
+    ...(source.demoSource ? { demoSource: source.demoSource } : {}),
   };
 }
 

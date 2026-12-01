@@ -136,7 +136,7 @@ async function resolveEditOnce(
         latestPath,
         current_version_id: doc.current_version_id,
     });
-    if (!active || !latestPath) return { ok: false, detail: "No file to edit" };
+    if (!active || !latestPath || active.demo_source) return { ok: false, detail: "No file to edit" };
 
     const raw = await downloadFile(latestPath);
     devLog(`[edit-resolution] downloaded bytes`, {

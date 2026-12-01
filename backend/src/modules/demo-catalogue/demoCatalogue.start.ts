@@ -1,11 +1,13 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { DemoCatalogueStart, DemoCatalogueStartStatus } from "@mike/contracts";
 import { dbJobsEnabled, NonRetryableJobError } from "../../lib/dbq/runner";
 import { DbJobDeferredError, type DbJob } from "../../lib/dbq/types";
 import { withClaimCancellation } from "../../lib/extraction/claimCancellation";
+import { documentSuffix } from "../../lib/documentTypes";
 import { reportError } from "../../lib/observability/sentry";
 import { failure, internalFailure, ok, type ServiceResult } from "../../lib/serviceResult";
 import type { Db } from "../../lib/supabase";
+import { publishLinkedDemoDocument } from "../documents/documents.service";
 import { importProjectTask, parseTaskJson } from "../judge/judge.service";
 import { createProject, deleteProjectsByIds, discardFailedDemoCatalogueProject, normalizeProjectLabels, PROJECT_LABEL_DIMENSION_KEYS, resolveProjectFolderPath, updateProject } from "../projects/projects.service";
 import { uploadCatalogueSource } from "../uploads/uploads.service";
@@ -89,6 +91,7 @@ export async function catalogueDemoStartStatus(db: Db, request: CatalogueRequest
 type StartWork = {
     org_id: string; user_id: string; task_id: string; task_version: number; manifest_sha256: string;
     documents_done: number; completed_at: string | null; project_id: string | null; result: DemoCatalogueStart | null;
+    content_mode?: "linked" | null;
 };
 
 function jobIdentity(job: DbJob) {
@@ -162,15 +165,34 @@ export async function handleDemoCatalogueStart(db: Db, job: DbJob): Promise<void
             signal.throwIfAborted();
             const document = version.documents[index];
             const folderId = await resolveDemoFolder(db, { projectId, userId, userEmail }, document.relativePath, folders);
-            const source = await island.getDocumentSource(version.id, version.taskVersion, document, signal);
-            const uploaded = await uploadCatalogueSource(db, { projectId, userId, userEmail, folderId, signal, job, index,
-                source: { ...document, ...source } });
-            if (!uploaded) {
+            let published: boolean;
+            if (current.content_mode === "linked") {
+                published = await publishLinkedDemoDocument(db, {
+                    claim: { ...jobIdentity(job), p_document_index: index }, folderId,
+                    version: { id: randomUUID(), document_id: randomUUID(), filename: document.filename,
+                        file_type: documentSuffix(document.filename) || null, size_bytes: document.size },
+                    demoSource: { taskId: version.id, taskVersion: version.taskVersion, documentId: document.id,
+                        sha256: document.sha256, textFormatVersion: document.text?.formatVersion ?? null,
+                        textSha256: document.text?.sha256 ?? null, textSize: document.text?.size ?? null },
+                });
+            } else {
+                // Jobs queued before 0260 may already have copied versions and must finish in that mode.
+                const source = await island.getDocumentSource(version.id, version.taskVersion, document, signal);
+                published = await uploadCatalogueSource(db, { projectId, userId, userEmail, folderId, signal, job, index,
+                    source: { ...document, ...source } });
+            }
+            if (!published) {
                 await assertCurrent();
                 throw new NonRetryableJobError("The demo project or its workspace is no longer available.", { reportLevel: null });
             }
         }
-        await advance(db, job, { p_finish: true });
+        if (current.content_mode === "linked") {
+            const { data, error } = await db.rpc("finish_linked_demo_start", jobIdentity(job));
+            if (error) throw error;
+            if (!data) throw new NonRetryableJobError("The demo project or its workspace is no longer available.", { reportLevel: null });
+        } else {
+            await advance(db, job, { p_finish: true });
+        }
     });
 }
 

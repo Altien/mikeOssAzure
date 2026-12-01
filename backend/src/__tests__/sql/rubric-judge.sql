@@ -20,6 +20,12 @@ declare
   pinned_version constant uuid := gen_random_uuid();
   unrelated_version constant uuid := gen_random_uuid();
   source_version constant uuid := gen_random_uuid();
+  follow_chat constant uuid := gen_random_uuid();
+  plain_chat constant uuid := gen_random_uuid();
+  draft_request constant uuid := gen_random_uuid();
+  draft_reply constant uuid := gen_random_uuid();
+  finish_request constant uuid := gen_random_uuid();
+  finish_reply constant uuid := gen_random_uuid();
   criterion_input constant jsonb := '[{"title":"First criterion","passCondition":"Pass if the answer states the rule"},{"title":"Second criterion","passCondition":"Pass if the answer identifies the deadline"}]';
   prompt jsonb;
   rubric jsonb;
@@ -84,7 +90,8 @@ begin
   select * into job from public.claim_db_job((start_result->>'jobId')::uuid, 600);
   execute 'set local role tenant_app';
   work := public.claim_judgement_work(job.id, job.attempts, job.claim_token, judgement_id);
-  assert work->>'replyText' = 'Original reply', 'The reply text is pinned';
+  assert work->>'replyText' = E'User:\nWrite an answer\n\nAssistant:\nOriginal reply',
+    'The conversation up to the reply is pinned';
   assert work->'documents' = jsonb_build_array(jsonb_build_object(
     'documentId', output_doc, 'versionId', pinned_version, 'filename', 'output.txt'
   )), 'Only the latest version credited to this chat is included';
@@ -195,6 +202,31 @@ begin
   assert public.publish_judgement_result(job.id, job.attempts, job.claim_token, delivery_judgement_id,
     (work#>>'{criteria,0,id}')::uuid, 'pass', 'Late result', 20) is null,
     'A deleted judgement ignores late results';
+
+  -- A follow-up turn is judged against the latest prompt, on the whole conversation.
+  insert into public.chats (id, project_id, user_id) values (follow_chat, project_id, actor), (plain_chat, project_id, actor);
+  insert into public.chat_messages (id, chat_id, role, content, prompt_id, prompt_updated_at, created_at)
+    values (draft_request, follow_chat, 'user', to_jsonb('Write an answer'::text), prompt_id, now(), now() - interval '4 minutes');
+  insert into public.chat_messages (id, chat_id, role, content, memory_input_message_id, answer_model, created_at)
+    values (draft_reply, follow_chat, 'assistant', to_jsonb('Draft'::text), draft_request, 'answer-model', now() - interval '3 minutes');
+  insert into public.chat_messages (id, chat_id, role, content, created_at)
+    values (finish_request, follow_chat, 'user', to_jsonb('Finish the memo'::text), now() - interval '2 minutes');
+  insert into public.chat_messages (id, chat_id, role, content, memory_input_message_id, answer_model, created_at)
+    values (finish_reply, follow_chat, 'assistant', jsonb_build_array(jsonb_build_object('type','content','text','Finished memo')),
+      finish_request, 'answer-model', now() - interval '1 minute');
+  insert into public.chat_messages (chat_id, role, content) values (plain_chat, 'user', to_jsonb('No prompt here'::text));
+  insert into public.chat_messages (chat_id, role, content, memory_input_message_id)
+    select plain_chat, 'assistant', to_jsonb('Plain reply'::text), m.id from public.chat_messages m where m.chat_id = plain_chat;
+
+  assert jsonb_array_length(public.list_judge_eligibility(project_id, follow_chat)) = 2,
+    'Both the prompt reply and the follow-up reply can be judged';
+  assert public.preview_judgement(project_id, follow_chat, finish_reply)->>'replyText'
+    = E'User:\nWrite an answer\n\nAssistant:\nDraft\n\nUser:\nFinish the memo\n\nAssistant:\nFinished memo',
+    'The follow-up is judged on the whole conversation, oldest first';
+  assert public.preview_judgement(project_id, follow_chat, draft_reply)->>'replyText'
+    = E'User:\nWrite an answer\n\nAssistant:\nDraft', 'An earlier reply is judged on the conversation up to it';
+  assert public.list_judge_eligibility(project_id, plain_chat) = '[]'::jsonb,
+    'A chat without a project prompt offers no judgement';
 
   perform public.mutate_project_prompts(project_id, 'delete', actor, prompt_id);
   view_result := public.get_judgement(project_id, judgement_id);

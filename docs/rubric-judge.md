@@ -15,10 +15,14 @@ project needs them.
 ## Judge a reply
 
 Choose a project prompt in **Prompts**, then send the draft when it is ready.
-When the prompt has a rubric, the assistant reply offers **Judge**. Review the
-criterion count and estimated time and cost, then confirm. Mike captures the
-reply and the latest versions of documents the assistant created or edited in
-that chat. Source documents are excluded from the judgement.
+When the prompt has a rubric, the assistant reply offers **Judge**. Every later
+assistant reply in the same chat offers **Judge** too, against the most recent
+prompt sent before it, so follow-up turns ("finish the memo") can be judged.
+Review the criterion count and estimated time and cost, then confirm. Mike
+captures the conversation up to and including that reply (the member's
+requests and the assistant's replies, oldest first) and the latest versions of
+documents the assistant created or edited in that chat. The judge assesses the
+final state of the work. Source documents are excluded from the judgement.
 Single-tenant installations and other runs without a published price show
 estimated input and output tokens for the full run. Actual provider usage
 can vary with output length, caching and retries.
@@ -60,7 +64,9 @@ or select two to compare criteria side by side.
 
 An installation uses one judge model. Set `JUDGE_MODEL` in the deployment
 environment or `judge-model` in its Key Vault. An administrator can configure
-the judge model under **Settings > Models** in a single-tenant installation. Judging is recorded and
+the judge model under **Settings > Models** in a single-tenant installation.
+When no judge model is configured, Mike judges with the model that wrote the
+reply, so a tenant on its own provider key can judge without extra setup. Judging is recorded and
 billed through the same usage path as other model calls. The confirmation
 shows when the answer and judge models are the same.
 Mike validates the model ID when an administrator saves it.

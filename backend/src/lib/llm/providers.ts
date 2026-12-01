@@ -34,6 +34,7 @@ import {
   isOpenCodeGoChatCompletionsModel,
   isOpenCodeGoMessagesModel,
   isSafeAccountModel,
+  alwaysReasons,
   normalizeReasoningLevelForModel,
   openCodeGoModelId,
   openRouterModelId,
@@ -1051,7 +1052,7 @@ export async function completeWithProvider(
   // Reserve what completeAiSdkText may ask for, reasoning headroom included.
   const requestedOutput = params.maxTokens ?? 512;
   const completionReasoning = normalizeReasoningLevelForModel(params.model, params.reasoningEffort ?? "none");
-  const reservedOutput = completionReasoning && completionReasoning !== "none"
+  const reservedOutput = alwaysReasons(params.model) || (completionReasoning && completionReasoning !== "none")
     ? requestedOutput + COMPLETION_REASONING_HEADROOM_TOKENS : requestedOutput;
   return meterLlmCall(
     await llmCall(params.model, params.feature, tenant.memberKey),

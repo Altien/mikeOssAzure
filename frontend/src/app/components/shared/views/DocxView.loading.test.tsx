@@ -16,7 +16,8 @@ const replaceVersion = vi.hoisted(() => vi.fn());
 
 vi.mock("@/app/lib/authEvents", () => ({ authenticatedFetch: vi.fn() }));
 vi.mock("@/app/lib/mikeApi", () => ({
-    getDocumentFileUrl: (id: string) => "/api/document/" + id,
+    getDocumentFileUrl: (id: string, versionId?: string) =>
+        `/api/document/${id}${versionId ? `?version_id=${encodeURIComponent(versionId)}` : ""}`,
     replaceDocumentVersionFile: replaceVersion,
     listDocumentVersions: vi.fn().mockResolvedValue({ current_version_id: "v1", versions: [] }),
     MikeApiError: class extends Error {},
@@ -340,6 +341,40 @@ it("retains the live editor and save baseline when a refresh contains its own sa
     fireEvent.click(screen.getByRole("button", { name: "Change document" }));
     fireEvent.click(screen.getByRole("button", { name: "Save document" }));
     await waitFor(() => expect(replaceVersion).toHaveBeenCalledTimes(2));
+    expect(replaceVersion.mock.calls[1][4]).toEqual({
+        expectedContentSha256: createHash("sha256").update(new Uint8Array([42])).digest("hex"), generatePdf: false,
+    });
+});
+
+it("keeps the editor open and targets the new local version after saving a linked original", async () => {
+    vi.mocked(authenticatedFetch).mockResolvedValueOnce(new Response(new Uint8Array([1])));
+    vi.mocked(authenticatedFetch).mockImplementation(async () => new Response(new Uint8Array([42])));
+    replaceVersion.mockResolvedValue({ id: "local-copy", version_number: 2 });
+    const state = vi.fn();
+    render(<DocxView documentId="linked-edit" versionId="linked-original" cacheBytes={false}
+        defaultMode="edit" onSaveStateChange={state} />);
+    const editor = await editorReady("Document revision 1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Change document" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save document" }));
+    await waitFor(() => expect(state).toHaveBeenLastCalledWith("linked-edit", expect.objectContaining({
+        status: "saved", dirty: false,
+        forkedVersion: { documentId: "linked-edit", originalVersionId: "linked-original", id: "local-copy", versionNumber: 2 },
+    })));
+    await waitFor(() => expect(authenticatedFetch).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(authenticatedFetch).mock.calls.map(([url]) => url)).toEqual([
+        "/api/document/linked-edit?version_id=linked-original",
+        "/api/document/linked-edit?version_id=local-copy",
+    ]);
+    expect(replaceVersion.mock.calls[0][1]).toBe("linked-original");
+    expect(editor.closest(".document-canvas")).toHaveAttribute("data-version-id", "local-copy");
+    expect(screen.getByTestId("renderer-scroll")).toBe(editor);
+
+    exportDocx.mockResolvedValue(new Uint8Array([43]).buffer);
+    fireEvent.click(screen.getByRole("button", { name: "Change document" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save document" }));
+    await waitFor(() => expect(replaceVersion).toHaveBeenCalledTimes(2));
+    expect(replaceVersion.mock.calls[1][1]).toBe("local-copy");
     expect(replaceVersion.mock.calls[1][4]).toEqual({
         expectedContentSha256: createHash("sha256").update(new Uint8Array([42])).digest("hex"), generatePdf: false,
     });

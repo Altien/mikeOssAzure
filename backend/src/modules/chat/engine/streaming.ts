@@ -666,6 +666,7 @@ export async function runLLMStream(params: {
     return label
       ? readDocumentContent(label, docStore, () => {}, docIndex, db, {
           emitEvents: false,
+          textReadContext: { userId, userEmail },
         })
       : Promise.resolve("");
   };

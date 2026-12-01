@@ -94,7 +94,9 @@ function DocxViewContent(props: Props) {
     const [initialMode] = useState<DocxMode>(props.defaultMode ?? "view");
     const [downloading, setDownloading] = useState(false);
     const [downloadError, setDownloadError] = useState<string | null>(null);
-    const fetched = useFetchDocxBytes(documentId, versionId, refetchKey, displayUrl, cacheBytes);
+    const [forkedVersion, setForkedVersion] = useState<DocxSaveState["forkedVersion"]>();
+    const workingVersionId = forkedVersion?.id ?? versionId;
+    const fetched = useFetchDocxBytes(documentId, workingVersionId, refetchKey, displayUrl, cacheBytes);
     // Metadata refreshes after an autosave must not remount the editor, lose
     // its undo stack, or discard edits typed while the upload was in flight.
     const [editedBytes, setEditedBytes] = useState<ArrayBuffer | null>(null);
@@ -106,9 +108,13 @@ function DocxViewContent(props: Props) {
     const [failedKey, setFailedKey] = useState<string | null>(null);
     const surfaceRef = useRef<DocxSurface | null>(null);
     const autosave = useDocxAutosave({
-        documentId, versionId, filename: props.filename, bytes,
+        documentId, versionId: workingVersionId, filename: props.filename, bytes,
         enabled: props.canEdit !== false && !displayUrl,
         exportDocx: () => surfaceRef.current?.exportDocx?.(),
+        onVersionFork: (saved) => setForkedVersion({
+            documentId, originalVersionId: versionId ?? null,
+            id: saved.id, versionNumber: saved.version_number ?? null,
+        }),
     });
     const { markChanged, adoptSnapshot, captureSnapshotRevision } = autosave;
     const fetchRevision = useRef(0);
@@ -116,7 +122,7 @@ function DocxViewContent(props: Props) {
         // Match the fetch hook's request identity. A read that spans a local
         // change/save cannot replace the editor with an earlier server snapshot.
         fetchRevision.current = captureSnapshotRevision();
-    }, [documentId, versionId, refetchKey, displayUrl, cacheBytes, captureSnapshotRevision]);
+    }, [documentId, workingVersionId, refetchKey, displayUrl, cacheBytes, captureSnapshotRevision]);
     const seenFetchedBytes = useRef(fetched.bytes);
     useEffect(() => {
         if (seenFetchedBytes.current === fetched.bytes) return;
@@ -134,8 +140,8 @@ function DocxViewContent(props: Props) {
     }, [onCloseGuardReady, hasUnsavedChanges, prepareClose, discard]);
     const saveReady = !!bytes && !error && !displayUrl && readyKey === renderKey && failedKey !== renderKey;
     useEffect(() => {
-        onSaveStateChange?.(documentId, { ready: saveReady, dirty, status, error: saveError });
-    }, [onSaveStateChange, documentId, saveReady, dirty, status, saveError]);
+        onSaveStateChange?.(documentId, { ready: saveReady, dirty, status, error: saveError, forkedVersion });
+    }, [onSaveStateChange, documentId, saveReady, dirty, status, saveError, forkedVersion]);
     useEffect(() => () => onSaveStateChange?.(documentId, null), [onSaveStateChange, documentId]);
     const lastScrollTop = useRef(props.initialScrollTop ?? 0);
     const propsRef = useRef(props);
@@ -207,7 +213,7 @@ function DocxViewContent(props: Props) {
             <div
                 className={`document-canvas relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewRoundingClass(rounded)}`}
                 data-document-id={documentId}
-                data-version-id={versionId ?? ""}
+                data-version-id={workingVersionId ?? ""}
                 onScrollCapture={(event) => {
                     const surface = surfaceRef.current;
                     if (!surface || event.target !== surface.scroll) return;

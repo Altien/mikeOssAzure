@@ -10,7 +10,26 @@ import { getEffectiveApiKeys } from "../../lib/providerCredentials";
 import { runWithRequestId } from "../../lib/requestContext";
 import { TenantBudgetError } from "../../lib/tenantCredits";
 import { readStoredDocumentText } from "../documents/documents.service";
-import { JUDGE_CONCURRENCY, JUDGE_INSTRUCTION, JUDGE_MAX_OUTPUT_TOKENS, JUDGE_VERDICT_SCHEMA, judgeInputFits, parseJudgeVerdict, type JudgeModelCriterion } from "./judge.model";
+import { EmptyCompletionError } from "../../lib/llm/aiSdk";
+import { JUDGE_CONCURRENCY, JUDGE_INSTRUCTION, JUDGE_MAX_OUTPUT_TOKENS, JUDGE_REASONING, JUDGE_VERDICT_SCHEMA, judgeInputFits, JudgeOutputError, parseJudgeVerdict, type JudgeModelCriterion } from "./judge.model";
+
+const JUDGE_RETRY_TOKEN_MULTIPLIER = 4;
+
+function ranOutOfRoom(error: unknown): boolean {
+  return (error instanceof EmptyCompletionError && error.finishReason === "length")
+    || (error instanceof JudgeOutputError && error.cutOff);
+}
+
+/** Shown on a criterion that was not judged; static text only, never the model's output. */
+function notJudgedReason(reason: unknown): string {
+  if (reason instanceof EmptyCompletionError) {
+    if (reason.finishReason === "length") return "The judge used all its output tokens before giving a verdict. Both attempts failed.";
+    if (reason.finishReason === "content-filter") return "The judge model declined to answer. Both attempts failed.";
+    return "The judge returned an empty answer. Both attempts failed.";
+  }
+  if (reason instanceof JudgeOutputError) return `${reason.message} Both attempts failed.`;
+  return "The judge model call failed on both attempts.";
+}
 
 const CANCEL_POLL_MS = 500;
 const CALL_TIMEOUT_MS = 90_000;
@@ -114,7 +133,8 @@ async function readSnapshot(db: Db, job: DbJob, work: JudgeWork, claim: Claim) {
     }
     throw new NonRetryableJobError("A document in the judgement snapshot has no available extracted text.", { reportLevel: "warning" });
   }
-  return { reply: work.replyText, documents };
+  // replyText holds the conversation transcript up to the judged reply (0263).
+  return { conversation: work.replyText, documents };
 }
 
 function isFatalJudgeError(error: unknown): boolean {
@@ -140,6 +160,7 @@ async function evaluateCriterion(
     title: criterion.title, passCondition: criterion.passCondition, deliverables: criterion.deliverables,
   });
   const user = `${evidencePrefix}<criterion>\n${criteriaJson}\n</criterion>`;
+  let maxTokens = JUDGE_MAX_OUTPUT_TOKENS;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (!await claim.check()) return null;
     try {
@@ -149,7 +170,8 @@ async function evaluateCriterion(
         user,
         prefixCache: { length: evidencePrefix.length, key: cacheKey },
         jsonSchema: JUDGE_VERDICT_SCHEMA,
-        maxTokens: JUDGE_MAX_OUTPUT_TOKENS,
+        maxTokens,
+        reasoningEffort: JUDGE_REASONING,
         maxRetries: 0,
         apiKeys,
         feature: "judge",
@@ -166,6 +188,8 @@ async function evaluateCriterion(
         throw new NonRetryableJobError("The judge model could not run.", { cause: error, reportLevel: providerFailureLevel(error) });
       }
       reason = error;
+      // An answer the output limit cut short gets a larger limit, not the same call again.
+      if (ranOutOfRoom(error)) maxTokens = JUDGE_MAX_OUTPUT_TOKENS * JUDGE_RETRY_TOKEN_MULTIPLIER;
     }
   }
 
@@ -173,7 +197,7 @@ async function evaluateCriterion(
   reportModelFailure(failure, { tags: { component: "judge", stage: "criterion" } }, "[judge] criterion could not be judged");
   return {
     verdict: "not_judged" as const,
-    reasoning: "The judge could not return a verdict after retrying.",
+    reasoning: notJudgedReason(reason),
     tokens,
     reservationIds,
   };

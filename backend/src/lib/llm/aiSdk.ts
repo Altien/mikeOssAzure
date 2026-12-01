@@ -1,5 +1,5 @@
 import { installProviderWarningLogger } from "./warnings";
-import { normalizeReasoningLevelForModel, reasoningLevelsForModel } from "./models";
+import { alwaysReasons, normalizeReasoningLevelForModel, reasoningLevelsForModel } from "./models";
 import type { LanguageModel, LanguageModelMiddleware, ToolSet } from "ai" with {
   "resolution-mode": "import",
 };
@@ -1160,7 +1160,8 @@ export async function completeAiSdkText(
       ...(output ? { output } : {}),
       abortSignal: params.abortSignal,
       maxOutputTokens: withinCreditReservation(
-        config.supportsReasoning !== false && completionReasoning && completionReasoning !== "none"
+        alwaysReasons(config.modelId)
+          || (config.supportsReasoning !== false && completionReasoning && completionReasoning !== "none")
           ? requested + COMPLETION_REASONING_HEADROOM_TOKENS : requested,
         meter,
       ),
@@ -1180,7 +1181,17 @@ export async function completeAiSdkText(
     throw withKeySource(error, config.keySource, config.provider);
   }
   meter?.addStep(result.totalUsage ?? result.usage, result.response?.id);
+  // An empty structured answer is a model stop, not JSON: keep why it stopped for the caller.
+  if (jsonSchema && !result.text.trim()) throw new EmptyCompletionError(result.finishReason);
   return result.text;
+}
+
+/** A structured completion returned no text; `finishReason` is the SDK's stop reason (e.g. "length"). */
+export class EmptyCompletionError extends Error {
+  constructor(readonly finishReason: string) {
+    super("The model returned no text.");
+    this.name = "EmptyCompletionError";
+  }
 }
 
 /**

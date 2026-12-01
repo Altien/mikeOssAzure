@@ -283,17 +283,18 @@ export async function captureInlineDocumentCleanup(
     }
     // Likewise one document has many versions: page each id batch.
     const versions = await selectInBatches("inline cleanup versions", ids, (batch) =>
-      selectAllByKey<{ id: string; storage_path: unknown; pdf_storage_path: unknown }>(
+      selectAllByKey<{ id: string; storage_path: unknown; pdf_storage_path: unknown; demo_source?: unknown }>(
         "inline cleanup versions",
         () =>
           db
             .from("document_versions")
-            .select("id, storage_path, pdf_storage_path")
+            .select("id, storage_path, pdf_storage_path, demo_source")
             .in("versionIds" in scope ? "id" : "document_id", batch),
       ),
     );
     const keys = new Set<string>();
     for (const row of versions) {
+      if (row.demo_source) continue;
       for (const key of [
         row.storage_path,
         row.pdf_storage_path,

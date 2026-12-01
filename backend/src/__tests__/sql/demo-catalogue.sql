@@ -15,6 +15,12 @@ declare
   other_project constant uuid := gen_random_uuid();
   queued_project constant uuid := gen_random_uuid();
   failed_project constant uuid := gen_random_uuid();
+  linked_project constant uuid := gen_random_uuid();
+  linked_document constant uuid := gen_random_uuid();
+  linked_version constant uuid := gen_random_uuid();
+  linked_source constant jsonb := jsonb_build_object('taskId','fixture/linked','taskVersion',3,
+    'documentId','doc-a','sha256',repeat('a',64),'textSha256',repeat('b',64),
+    'textFormatVersion','mike-extracted-text-v1','textSize',19);
   known_document constant uuid := gen_random_uuid();
   known_version constant uuid := gen_random_uuid();
   normal_document constant uuid := gen_random_uuid();
@@ -72,6 +78,7 @@ begin
   assert (select p.task_version from public.projects p where p.id = first_project) = 1;
 
   import_job := public.enqueue_demo_catalogue_start(org_id,member_id::text,null,'fixture/other',1,repeat('a',64),2);
+  update public.demo_catalogue_starts set content_mode=null where job_id=import_job;
   assert import_job is not null;
   assert public.demo_catalogue_start_status(import_job,org_id,member_id::text)->>'status'='queued';
   assert public.demo_catalogue_start_status(import_job,org_id,admin_id::text) is null;
@@ -102,6 +109,89 @@ begin
   assert (select p.demo_task_id from public.projects p where p.id=queued_project)='fixture/other';
   perform public.discard_failed_demo_catalogue_project(import_job);
   assert exists(select from public.projects where id=queued_project);
+  assert (select demo_content_mode is null from public.projects where id=queued_project);
+
+  import_job := public.enqueue_demo_catalogue_start(org_id,member_id::text,null,'fixture/linked',3,repeat('a',64),1);
+  update public.db_jobs set status='running',attempts=1,claim_token=claim,lease_expires_at=clock_timestamp()+interval '5 minutes'
+    where id=import_job;
+  insert into public.projects (id, org_id, user_id, name, visibility, project_kind)
+    values (linked_project, org_id, member_id::text, 'Linked demo', 'private', 'workspace');
+  assert public.advance_demo_catalogue_start(import_job,1,claim,jsonb_build_object('projectId',linked_project)) is not null;
+  assert not public.publish_linked_demo_document(import_job,1,gen_random_uuid(),0,linked_document,null,
+    jsonb_build_object('id',linked_version,'filename','linked.docx','file_type','docx','size_bytes',3),linked_source);
+  assert not public.publish_linked_demo_document(import_job,1,claim,0,linked_document,null,
+    jsonb_build_object('id',linked_version,'filename','linked.docx','file_type','docx','size_bytes',3),
+    linked_source || '{"taskVersion":4}');
+  assert public.publish_linked_demo_document(import_job,1,claim,0,linked_document,null,
+    jsonb_build_object('id',linked_version,'filename','linked.docx','file_type','docx','size_bytes',3),linked_source);
+  assert not public.publish_linked_demo_document(import_job,1,claim,0,linked_document,null,
+    jsonb_build_object('id',linked_version,'filename','linked.docx','file_type','docx','size_bytes',3),linked_source);
+  assert (select current_version_id from public.documents where id=linked_document)=linked_version;
+  assert not public.linked_demo_source_current(linked_version,linked_source);
+  assert public.finish_linked_demo_start(import_job,1,claim) is not null;
+  assert public.linked_demo_source_current(linked_version,linked_source);
+  assert (select demo_content_mode='linked' and demo_task_id='fixture/linked' and task_version=3
+    from public.projects where id=linked_project);
+  assert not coalesce(public.queue_document_text(linked_version,true),true);
+  assert not exists(select from public.document_version_texts where version_id=linked_version);
+  assert not exists(select from public.db_jobs where payload->>'versionId'=linked_version::text);
+  begin
+    update public.document_versions set demo_source=null where id=linked_version;
+    raise exception 'The linked source could be replaced in place';
+  exception when check_violation then null;
+  end;
+  declare
+    replacement_session uuid;
+    replacement_file uuid;
+    replacement_job uuid;
+    save_result jsonb;
+    save_payload jsonb;
+    local_version uuid;
+    editor_child uuid;
+  begin
+    -- An editor save uses the existing claim-fenced upload replacement RPC.
+    -- Repeat the same stale baseline after publication to prove its CAS.
+    for attempt in 1..2 loop
+      replacement_session := gen_random_uuid();
+      replacement_file := gen_random_uuid();
+      replacement_job := gen_random_uuid();
+      insert into public.upload_sessions(id,user_id,purpose,destination,expected_file_count,expected_total_bytes,status,expires_at)
+        values(replacement_session,member_id,'document_version_replace',
+          jsonb_build_object('document_id',linked_document,'version_id',linked_version,'expected_content_sha256',repeat('a',64)),
+          1,3,'processing',now()+interval '1 hour');
+      insert into public.upload_session_files(id,session_id,resource_id,client_id,filename,file_type,content_type,
+          expected_size_bytes,staging_storage_path,sealed_storage_path,status)
+        values(replacement_file,replacement_session,linked_version,'editor.docx','linked.docx','docx','application/octet-stream',
+          3,'fixture/staging/'||replacement_file,'fixture/sealed/'||replacement_file,'processing');
+      insert into public.upload_processing_jobs(id,session_id,file_id,user_id,status,attempts,locked_at,locked_by,claim_token)
+        values(replacement_job,replacement_session,replacement_file,member_id,'running',1,now(),'editor-worker',claim);
+      save_payload := jsonb_build_object('kind','document_version_replace','source_path','fixture/editor/'||replacement_file,
+        'size_bytes',3,'sha256',repeat('c',64),'expected_storage_path','demo-catalogue:'||linked_version,
+        'expected_content_sha256',repeat('a',64));
+      assert public.finish_upload_processing_job(replacement_job,'editor-worker',1,gen_random_uuid(),save_payload) is null;
+      save_result := public.finish_upload_processing_job(replacement_job,'editor-worker',1,claim,save_payload);
+      if attempt=1 then
+        assert save_result->>'status'='completed';
+        assert save_result->'result'->>'id'=replacement_file::text;
+        editor_child := replacement_file;
+        assert (select demo_source is null from public.document_versions where id=editor_child);
+      else
+        assert save_result->>'error_code'='document_changed';
+        assert not exists(select 1 from public.document_versions where id=replacement_file);
+      end if;
+      assert (select current_version_id from public.documents where id=linked_document)=editor_child;
+      assert public.linked_demo_source_current(linked_version,linked_source);
+    end loop;
+    local_version := (public.create_document_version(linked_document,
+      '{"filename":"linked.docx","file_type":"docx","storage_path":"fixture/local-edit","source":"assistant_edit"}',true)->>'id')::uuid;
+    assert (select current_version_id from public.documents where id=linked_document)=local_version;
+    assert (select demo_source is null from public.document_versions where id=local_version);
+    assert exists(select from public.document_version_texts where version_id=local_version);
+    assert public.linked_demo_source_current(linked_version,linked_source), 'Historical linked version must remain readable';
+    delete from public.document_versions where id=linked_version;
+    assert not public.linked_demo_source_current(linked_version,linked_source);
+    assert not exists(select from public.db_jobs where payload->>'versionId'=linked_version::text);
+  end;
 
   import_job := public.enqueue_demo_catalogue_start(org_id,member_id::text,null,'fixture/failed',1,repeat('a',64),2);
   update public.db_jobs set status='running',attempts=1,claim_token=claim,lease_expires_at=clock_timestamp()+interval '5 minutes'

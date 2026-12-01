@@ -2,6 +2,8 @@
 // download URLs, and the raw source bytes of a version.
 
 import { getSignedUrl, headFile } from "../../lib/storage";
+import { CatalogueIslandError } from "../../lib/demoCatalogue/island";
+import { readVersionBytes, type DemoSource } from "../../lib/demoCatalogue/versionContent";
 import {
     attachActiveVersionPaths,
     loadActiveVersion,
@@ -13,6 +15,7 @@ import { queryFailureCause, selectAllByKey, selectInBatches } from "../../lib/ba
 import { zipExportLimitDetail } from "../../lib/zipExport";
 import {
     loadDocumentDisplay,
+    prepareDocumentDisplay,
     type DocumentDisplayPayload,
 } from "../../lib/documentDisplay";
 import { downloadFilenameForVersion, type Db } from "./documents.shared";
@@ -38,8 +41,9 @@ export async function getDisplayableVersion(
     versionIdParam: string | null,
     db: Db,
 ): Promise<
-    | { ok: true; display: DocumentDisplayPayload }
+    | { ok: true; display: DocumentDisplayPayload; linked?: boolean }
     | { ok: false; kind: "not_found"; detail: string }
+    | { ok: false; kind: "unavailable"; detail: string }
     | { ok: false; kind: "error"; error: unknown }
 > {
     const access = await ensureDocumentAccess(documentId, userId, userEmail, db);
@@ -57,20 +61,30 @@ export async function getDisplayableVersion(
     );
 
     try {
-        const display = await loadDocumentDisplay({
-            filename: displayFilename,
-            fileType: active.file_type,
-            storagePath: active.storage_path,
-            pdfStoragePath: active.pdf_storage_path,
-        });
+        let display: DocumentDisplayPayload | null;
+        if (active.demo_source) {
+            const bytes = await readVersionBytes(db, active);
+            display = bytes && await prepareDocumentDisplay({
+                filename: displayFilename, fileType: active.file_type, sourceBytes: bytes,
+            });
+        } else {
+            display = await loadDocumentDisplay({
+                filename: displayFilename,
+                fileType: active.file_type,
+                storagePath: active.storage_path,
+                pdfStoragePath: active.pdf_storage_path,
+            });
+        }
         if (!display)
             return {
                 ok: false,
                 kind: "not_found",
                 detail: "Document not found in storage",
             };
-        return { ok: true, display };
+        return { ok: true, display, ...(active.demo_source ? { linked: true } : {}) };
     } catch (error) {
+        if (error instanceof CatalogueIslandError)
+            return { ok: false, kind: error.kind, detail: error.kind === "not_found" ? "Document not found" : "The demo catalogue is temporarily unavailable." };
         return { ok: false, kind: "error", error };
     }
 }
@@ -93,6 +107,8 @@ type DownloadDocumentRow = {
     filename?: string | null;
     source?: string | null;
     active_version_number?: number | null;
+    demo_source?: DemoSource;
+    size_bytes?: number | null;
 };
 
 /** One file to place in the archive, already named and sized. */
@@ -100,6 +116,7 @@ export type ZipExportEntry = {
     storagePath: string;
     filename: string;
     size: number;
+    demoSource?: DemoSource;
 };
 
 /**
@@ -255,7 +272,7 @@ export async function resolveZipExportDocuments(
     if (docs.length === 0)
         return { ok: false, kind: "not_found", detail: "No documents found" };
 
-    await attachActiveVersionPaths(db, docs);
+    await attachActiveVersionPaths(db, docs, false, true);
     const activeDocs = docs.filter(
         (
             doc,
@@ -274,7 +291,7 @@ export async function resolveZipExportDocuments(
         sized = (
             await mapWithConcurrency(activeDocs, 5, async (doc) => ({
                 doc,
-                metadata: await headFile(doc.storage_path),
+                metadata: doc.demo_source ? (doc.size_bytes ? { size: doc.size_bytes } : null) : await headFile(doc.storage_path),
             }))
         )
             .filter(
@@ -282,7 +299,7 @@ export async function resolveZipExportDocuments(
                     entry,
                 ): entry is {
                     doc: (typeof activeDocs)[number];
-                    metadata: NonNullable<Awaited<ReturnType<typeof headFile>>>;
+                    metadata: { size: number };
                 } => entry.metadata != null,
             )
             .map(({ doc, metadata }) => ({ doc, size: metadata.size }));
@@ -308,6 +325,7 @@ export async function resolveZipExportDocuments(
                 doc.source === "assistant_edit",
             ),
             size,
+            ...(doc.demo_source ? { demoSource: doc.demo_source } : {}),
         })),
     };
 }
@@ -340,7 +358,9 @@ export async function getDownloadUrl(
         active.version_number,
         active.source === "assistant_edit",
     );
-    const url = await getSignedUrl(active.storage_path, 3600, downloadFilename);
+    const url = active.demo_source
+        ? `/api/single-documents/${encodeURIComponent(documentId)}/file?version_id=${encodeURIComponent(active.id)}`
+        : await getSignedUrl(active.storage_path, 3600, downloadFilename);
     if (!url)
         return { ok: false, kind: "storage", detail: "Storage not configured" };
 
@@ -354,6 +374,7 @@ export async function getDownloadUrl(
             // Lets the frontend decide between DocView (PDF.js) and DocxView
             // (docx-preview) without a follow-up round-trip.
             has_pdf_rendition: !!active.pdf_storage_path,
+            ...(active.demo_source ? { authenticated_proxy: true } : {}),
         },
     };
 }
@@ -382,6 +403,7 @@ export async function getFileStreamSource(
           fileType: string | null;
           size: number;
           filename: string;
+          demoSource?: DemoSource;
       }
     | { ok: false; detail: string }
 > {
@@ -390,7 +412,7 @@ export async function getFileStreamSource(
 
     const active = await loadActiveVersion(documentId, db, versionIdParam);
     if (!active) return { ok: false, detail: "No file available" };
-    const metadata = await headFile(active.storage_path);
+    const metadata = active.demo_source ? (active.size_bytes ? { size: active.size_bytes } : null) : await headFile(active.storage_path);
     if (!metadata) return { ok: false, detail: "Document bytes not available" };
 
     return {
@@ -398,6 +420,7 @@ export async function getFileStreamSource(
         storagePath: active.storage_path,
         fileType: active.file_type,
         size: metadata.size,
+        ...(active.demo_source ? { demoSource: active.demo_source } : {}),
         filename: downloadFilenameForVersion(
             active.filename,
             active.version_number,

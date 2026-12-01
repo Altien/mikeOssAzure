@@ -35,10 +35,16 @@ function respond(res: Response, result: ServiceResult<unknown>, status = 200) {
     return res.status(status).json(result.data);
 }
 
-function taskOf(params: { taskId: string; version: string }) {
-    const version = Number(params.version);
-    return /^\d+$/.test(params.version) && Number.isInteger(version) && version > 0 && version <= 2_147_483_647
-        ? { id: params.taskId, version }
+// Task IDs contain slashes. They are sent encoded as %2F, but the ingress may
+// decode them before Express sees the path, so the ID matches across segments.
+const TASK_PATH = String.raw`^\/tasks\/(.+?)\/versions\/([^/]+)`;
+const taskRoute = (suffix = "") => new RegExp(`${TASK_PATH}${suffix}$`);
+
+function taskOf(params: Record<string, string>) {
+    const versionText = params[1];
+    const version = Number(versionText);
+    return /^\d+$/.test(versionText) && Number.isInteger(version) && version > 0 && version <= 2_147_483_647
+        ? { id: params[0], version }
         : null;
 }
 
@@ -107,9 +113,9 @@ demoCatalogueRouter.get("/tasks", asyncRoute(async (req, res) => {
     return respond(res, await listCatalogueTasks(createServerSupabase(), { actor: actor(res), workspace: req.query.workspace }, query.data));
 }));
 
-demoCatalogueRouter.get("/tasks/:taskId/versions/:version", asyncRoute(async (req, res) => {
+demoCatalogueRouter.get(taskRoute(), asyncRoute(async (req, res) => {
     setOperation("demo_catalogue.preview");
-    const task = taskOf(req.params as { taskId: string; version: string });
+    const task = taskOf(req.params);
     if (!task) return res.status(404).json({ detail: "Demo task not found." });
     return withRequestSignal(res, async signal => {
         const result = await previewCatalogueTask(createServerSupabase(), { actor: actor(res), workspace: req.query.workspace }, task, signal);
@@ -117,13 +123,13 @@ demoCatalogueRouter.get("/tasks/:taskId/versions/:version", asyncRoute(async (re
     });
 }));
 
-demoCatalogueRouter.get("/tasks/:taskId/versions/:version/documents/:documentId", asyncRoute(async (req, res) => {
+demoCatalogueRouter.get(taskRoute(String.raw`\/documents\/([^/]+)`), asyncRoute(async (req, res) => {
     setOperation("demo_catalogue.document");
-    const task = taskOf(req.params as { taskId: string; version: string });
+    const task = taskOf(req.params);
     if (!task) return res.status(404).json({ detail: "Demo task not found." });
     return withRequestSignal(res, async signal => {
         const result = await openCatalogueDocument(
-            createServerSupabase(), { actor: actor(res), workspace: req.query.workspace }, task, req.params.documentId, signal,
+            createServerSupabase(), { actor: actor(res), workspace: req.query.workspace }, task, req.params[2], signal,
         );
         if (signal.aborted) {
             if (result.ok) await result.data.body.cancel().catch(() => undefined);
@@ -150,9 +156,9 @@ demoCatalogueRouter.get("/tasks/:taskId/versions/:version/documents/:documentId"
     });
 }));
 
-demoCatalogueRouter.post("/tasks/:taskId/versions/:version/start", asyncRoute(async (req, res) => {
+demoCatalogueRouter.post(taskRoute(String.raw`\/start`), asyncRoute(async (req, res) => {
     setOperation("demo_catalogue.start");
-    const task = taskOf(req.params as { taskId: string; version: string });
+    const task = taskOf(req.params);
     if (!task) return res.status(404).json({ detail: "Demo task not found." });
     return withRequestSignal(res, async signal => {
         const result = await startCatalogueDemo(createServerSupabase(), { actor: actor(res), workspace: req.query.workspace }, task, signal);

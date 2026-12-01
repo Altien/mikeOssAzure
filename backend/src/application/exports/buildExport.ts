@@ -17,7 +17,8 @@ import { createDocumentAccessChecker } from "../../lib/access";
 import { selectInBatches } from "../../lib/batchedQuery";
 import { mapWithConcurrency } from "../../lib/concurrency";
 import { attachActiveVersionPaths, downloadFilenameForVersion } from "../../lib/documentVersions";
-import { downloadFile, uploadFile } from "../../lib/storage";
+import { uploadFile } from "../../lib/storage";
+import { readVersionBytes, type DemoSource } from "../../lib/demoCatalogue/versionContent";
 import type { Db } from "../../lib/supabase";
 import type { ExportBuildRequest } from "./exportContracts";
 import { buildMemoryArchive } from "../../lib/memory/archive";
@@ -101,6 +102,8 @@ async function buildDocumentsZipExport(db: Db, job: ExportBuildRequest, userId: 
         filename?: string | null;
         active_version_number?: number | null;
         source?: string | null;
+        size_bytes?: number | null;
+        demo_source?: DemoSource | null;
     };
     const rawDocs = await selectInBatches<ExportDocument>(
         "export documents",
@@ -124,7 +127,7 @@ async function buildDocumentsZipExport(db: Db, job: ExportBuildRequest, userId: 
     const readable = (
         await mapWithConcurrency(rawDocs, 5, async (doc) => ((await check(doc)).ok ? doc : null))
     ).filter((doc): doc is ExportDocument => doc !== null);
-    await attachActiveVersionPaths(db, readable);
+    await attachActiveVersionPaths(db, readable, false, true);
 
     const JSZip = (await import("jszip")).default;
     const zip = new JSZip();
@@ -138,7 +141,11 @@ async function buildDocumentsZipExport(db: Db, job: ExportBuildRequest, userId: 
             version_number: doc.active_version_number ?? null,
             source: doc.source ?? null,
         };
-        const raw = await downloadFile(active.storage_path);
+        const raw = await readVersionBytes(db, {
+            storage_path: active.storage_path,
+            demo_source: doc.demo_source,
+            size_bytes: doc.size_bytes,
+        });
         if (!raw)
             continue;
         // Sequential, unlike the sync route's Promise.all: this path exists

@@ -27,6 +27,14 @@ describe("document search disclosure", () => {
         expect(screen.queryByText("0 matches")).not.toBeInTheDocument();
     });
 
+    it.each(["unavailable", "incomplete"] as const)("shows %s linked coverage alongside available local matches", status => {
+        render(<DocSearchBlock event={{ ...event, match_count: 1,
+            coverage: { total_versions: 3, indexed_versions: 1, pending_versions: 0, failed_versions: 0,
+                versions_needing_ocr: 0, linked: { total_versions: 2, indexed_versions: 0, status } } }} />);
+        fireEvent.click(screen.getByRole("button", { name: new RegExp(`linked search ${status}`) }));
+        expect(screen.getByText("1 match")).toBeVisible();
+    });
+
     it("does not show a zero count while streaming or after failure", () => {
         const { rerender } = render(<DocSearchBlock event={event} isStreaming />);
         fireEvent.click(screen.getByRole("button", { name: "Searching project documents for “change of control”..." }));

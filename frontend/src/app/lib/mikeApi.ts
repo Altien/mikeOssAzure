@@ -3348,7 +3348,7 @@ export async function resolveDocumentEdit(
 export async function getDocumentUrl(
     documentId: string,
     versionId?: string | null,
-): Promise<{ url: string; filename: string; version_id: string | null }> {
+): Promise<{ url: string; filename: string; version_id: string | null; authenticated_proxy?: boolean }> {
     const qs = versionId ? `?version_id=${encodeURIComponent(versionId)}` : "";
     return apiRequest("documents.directory", `/single-documents/${documentId}/url${qs}`);
 }

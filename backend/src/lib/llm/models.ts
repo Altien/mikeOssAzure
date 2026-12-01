@@ -198,6 +198,15 @@ export function disownsReplayedToolRecord(model: string): boolean {
 // deferred; dev is an Azure deployment with no local model runtime. Keep dev's
 // behaviour during conflict resolution; do not re-enable this upstream feature
 // until the complete feature is intentionally adopted.
+/**
+ * Models that reason even though Mike sends them no reasoning setting, with the
+ * reasoning counted against the output limit. Meta (Muse): muse-spark-1.3 spent
+ * 198 of a 200-token limit reasoning and answered nothing (measured 2026-12-01).
+ */
+export function alwaysReasons(model: string): boolean {
+    return model.startsWith("meta/");
+}
+
 export function providerForModel(model: string): Provider {
     // Deployment-declared models win over the prefix rules so an operator can
     // name a self-hosted endpoint whatever they like.

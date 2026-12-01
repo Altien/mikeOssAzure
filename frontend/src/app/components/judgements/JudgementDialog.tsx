@@ -319,12 +319,32 @@ function JudgementProgress({ judgement, estimate, observedAt }: { judgement: Jud
     );
 }
 
+const RESULT_FILTERS = { all: "All criteria", fail: "Fail", not_judged: "Not judged", pass: "Pass" } as const;
+
 function CriterionResults({ detail, limit, onShowMore }: { detail: JudgementDetail; limit: number; onShowMore: () => void }) {
+    const [filter, setFilter] = useState<keyof typeof RESULT_FILTERS>("all");
     const byCriterion = new Map(detail.results.map((result) => [result.criterionId, result]));
     const running = judgementIsActive(detail.judgement.status);
+    // Pending criteria show only under "All": they have no verdict yet.
+    const shown = filter === "all" ? detail.rubric.criteria : detail.rubric.criteria.filter((criterion) => {
+        const result = byCriterion.get(criterion.id);
+        const verdict = result ? result.verdict : running ? "pending" : "not_judged";
+        return verdict === filter;
+    });
     return (
         <section aria-label="Criterion results" className="space-y-2">
-            {detail.rubric.criteria.slice(0, limit).map((criterion) => {
+            <label className="flex items-center gap-2 text-gray-700">
+                Show
+                <select
+                    className="rounded-md border border-gray-300 px-2 py-1 text-gray-900"
+                    value={filter}
+                    onChange={(event) => setFilter(event.target.value as keyof typeof RESULT_FILTERS)}
+                >
+                    {Object.entries(RESULT_FILTERS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+            </label>
+            {!shown.length && <p className="text-gray-600">No criteria match this filter.</p>}
+            {shown.slice(0, limit).map((criterion) => {
                 const result = byCriterion.get(criterion.id);
                 return (
                     <details key={criterion.id} className="rounded-lg border border-gray-200 px-3 py-2">
@@ -337,7 +357,7 @@ function CriterionResults({ detail, limit, onShowMore }: { detail: JudgementDeta
                     </details>
                 );
             })}
-            {detail.rubric.criteria.length > limit && <PillButtonUI tone="white" size="sm" onClick={onShowMore}>Show more criteria</PillButtonUI>}
+            {shown.length > limit && <PillButtonUI tone="white" size="sm" onClick={onShowMore}>Show more criteria</PillButtonUI>}
         </section>
     );
 }

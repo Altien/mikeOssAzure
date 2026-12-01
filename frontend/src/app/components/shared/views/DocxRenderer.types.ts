@@ -5,6 +5,12 @@ export interface DocxSaveState {
     dirty: boolean;
     status: "idle" | "pending" | "saving" | "saved" | "error";
     error: string | null;
+    forkedVersion?: {
+        documentId: string;
+        originalVersionId: string | null;
+        id: string;
+        versionNumber: number | null;
+    };
 }
 
 /** The `w:id`s of one Mike edit's insertion and deletion halves. */

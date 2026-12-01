@@ -456,6 +456,11 @@ export type DocumentSearchEvent = {
     pending_versions: number;
     failed_versions: number;
     versions_needing_ocr: number;
+    linked?: {
+      total_versions: number;
+      indexed_versions: number;
+      status: "complete" | "incomplete" | "unavailable";
+    };
   };
   /** Safe, user-facing failure message. No result count is supplied on failure. */
   error?: string;

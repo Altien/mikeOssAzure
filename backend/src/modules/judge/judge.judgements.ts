@@ -7,7 +7,7 @@ import { failure, internalFailure, ok, type ServiceResult } from "../../lib/serv
 import type { Db } from "../../lib/supabase";
 import { isUuid } from "../../lib/uuid";
 import { authorizeJudgeProject, type JudgeActor } from "./judge.access";
-import { estimateJudgeSeconds, estimateJudgeUsage, judgeInputFits, resolveJudgeModel } from "./judge.model";
+import { estimateJudgeSeconds, estimateJudgeUsage, judgeInputFits, judgeModelFor } from "./judge.model";
 
 function validId(value: unknown): value is string {
     return typeof value === "string" && isUuid(value);
@@ -42,7 +42,7 @@ export async function previewJudgement(db: Db, actor: JudgeActor, chatId: unknow
     if (error) return internalFailure(error);
     if (!data) return previewNotFound();
     const { replyText, criteria, documentCharacterCount, ...preview } = data as PreviewRow;
-    const judgeModel = await resolveJudgeModel(db);
+    const judgeModel = await judgeModelFor(db, preview.answerModel);
     if (!judgeModel) return failure("unavailable", "A judge model has not been configured.", "judge_model_unconfigured");
     if (!judgeInputFits(judgeModel, estimateTokens(replyText) + Math.ceil(documentCharacterCount / 4), criteria)) {
         return failure("validation", "The reply and its generated documents are too large for the judge model’s context window.", "judge_context_too_large");
@@ -68,7 +68,10 @@ export async function startJudgement(db: Db, actor: JudgeActor, body: unknown): 
     if (process.env.DB_JOBS_ENABLED === "false") {
         return failure("unavailable", "Background judging is unavailable.", "judge_worker_unavailable");
     }
-    const judgeModel = await resolveJudgeModel(db);
+    const { data: reply, error: replyError } = await db.from("chat_messages").select("answer_model")
+        .eq("id", messageId).eq("chat_id", chatId).maybeSingle();
+    if (replyError) return internalFailure(replyError);
+    const judgeModel = await judgeModelFor(db, (reply as { answer_model?: string | null } | null)?.answer_model);
     if (!judgeModel) return failure("unavailable", "A judge model has not been configured.", "judge_model_unconfigured");
     const { data, error } = await db.rpc("start_judgement", {
         p_project_id: actor.projectId, p_chat_id: chatId, p_message_id: messageId, p_actor_id: actor.userId,

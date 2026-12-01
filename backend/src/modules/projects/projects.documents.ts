@@ -10,9 +10,9 @@ import {
 } from "../../lib/documentVersions";
 import {
   deleteFileBestEffort,
-  downloadFile,
   storageKey,
 } from "../../lib/storage";
+import { readVersionBytes } from "../../lib/demoCatalogue/versionContent";
 import { convertedPdfKey } from "../../lib/convert";
 import {
   checkProjectAccess,
@@ -242,9 +242,11 @@ export async function assignOrCopyDocument(
     const { data: srcV } = await db
       .from("document_versions")
       .select(
-        "storage_path, pdf_storage_path, version_number, filename, source, file_type, size_bytes, page_count, textless_page_count",
+        "storage_path, pdf_storage_path, version_number, filename, source, file_type, size_bytes, page_count, textless_page_count, demo_source",
       )
       .eq("id", doc.current_version_id)
+      .eq("document_id", documentId)
+      .is("deleted_at", null)
       .single();
     if (!srcV?.storage_path) {
       return { ok: false, kind: "no_active_version" };
@@ -254,7 +256,7 @@ export async function assignOrCopyDocument(
       (srcV.filename as string | null)?.trim() || "Untitled document";
     let srcBytes: ArrayBuffer | null;
     try {
-      srcBytes = await downloadFile(srcV.storage_path);
+      srcBytes = await readVersionBytes(db, srcV);
     } catch (error) {
       return { ok: false, kind: "read_failed", error };
     }

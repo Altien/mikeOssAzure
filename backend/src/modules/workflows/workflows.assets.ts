@@ -15,6 +15,7 @@ import { createDocumentAccessChecker } from "../../lib/access";
 import { findDocumentsOutsideWorkspace } from "../../lib/documentWorkspace";
 import { convertedPdfKey } from "../../lib/convert";
 import { storageKey } from "../../lib/storage";
+import { isLinkedVersionPath, readVersionBytes } from "../../lib/demoCatalogue/versionContent";
 import { enqueueStorageCleanup } from "../../lib/dbq/enqueue";
 import { attachActiveVersionPaths, attachLatestVersionNumbers } from "../../lib/documentVersions";
 import { resolveWorkflowAccess, assetsUnsupported } from "./workflows.access";
@@ -161,7 +162,7 @@ export async function copyDocumentsToWorkflowAssets(
   const { data: sourceVersions, error: versionsError } = await db
     .from("document_versions")
     .select(
-      "id, document_id, storage_path, pdf_storage_path, filename, file_type, size_bytes, page_count, textless_page_count, content_sha256",
+      "id, document_id, storage_path, pdf_storage_path, filename, file_type, size_bytes, page_count, textless_page_count, content_sha256, demo_source",
     )
     .in("id", versionIds)
     .is("deleted_at", null);
@@ -216,10 +217,14 @@ export async function copyDocumentsToWorkflowAssets(
 
   try {
     for (const plan of plans) {
+      const linked = isLinkedVersionPath(plan.sourceVersion.storage_path);
+      const sourceBytes = linked ? await readVersionBytes(db, plan.sourceVersion) : undefined;
+      if (linked && !sourceBytes) throw new Error("copy_source_unavailable");
       await copyDocumentVersionFiles({
         source: plan.sourceVersion, storagePath: plan.sourcePath,
         pdfStoragePath: plan.pdfPath ?? plan.sourcePath,
-        transport: "server", rendition: "required",
+        transport: linked ? "download" : "server", rendition: "required",
+        sourceBytes: sourceBytes ?? undefined,
         beforeWrite: (key) => { copiedPaths.add(key); },
       });
     }

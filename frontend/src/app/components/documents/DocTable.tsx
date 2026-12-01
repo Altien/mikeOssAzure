@@ -753,9 +753,9 @@ export function DocTable({
             !requireDocOwnerForVersions(docId, "replace this version's file")
         )
             return;
-        await replaceDocumentVersionFile(docId, versionId, file, filename);
+        const saved = await replaceDocumentVersionFile(docId, versionId, file, filename);
         const res = await refreshDocumentVersionState(docId);
-        const replaced = res.versions.find((version) => version.id === versionId);
+        const replaced = res.versions.find((version) => version.id === saved.id);
         if (replaced) {
             setViewingDocVersion({
                 id: replaced.id,

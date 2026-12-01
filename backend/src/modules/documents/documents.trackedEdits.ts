@@ -8,7 +8,8 @@ import type { EditAnnotation } from "@mike/contracts";
 import { can, ensureDocAccess } from "../../lib/access";
 import { applyTrackedEdits, type EditInput } from "../../lib/docxTrackedChanges";
 import { contentSha256, loadActiveVersion } from "../../lib/documentVersions";
-import { deleteFileBestEffort, downloadFile, uploadFile } from "../../lib/storage";
+import { deleteFileBestEffort, uploadFile } from "../../lib/storage";
+import { readVersionBytes } from "../../lib/demoCatalogue/versionContent";
 import { reportError } from "../../lib/observability/sentry";
 import type { Db } from "../../lib/supabase";
 import { profileAttributionName } from "../../lib/userLookup";
@@ -26,10 +27,11 @@ export async function loadCurrentVersionBytes(
   documentId: string,
   db: Db,
   versionId?: string | null,
+  signal?: AbortSignal,
 ): Promise<{ bytes: Buffer; storage_path: string } | null> {
   const active = await loadActiveVersion(documentId, db, versionId);
   if (!active) return null;
-  const raw = await downloadFile(active.storage_path);
+  const raw = await readVersionBytes(db, active, signal);
   if (!raw) return null;
   return { bytes: Buffer.from(raw), storage_path: active.storage_path };
 }
@@ -113,6 +115,8 @@ export async function applyTrackedEditsToDocument(params: {
     };
 
   const activeVersion = await loadActiveVersion(documentId, db);
+  if (reuseVersion && activeVersion?.demo_source)
+    return { ok: false, error: "The source version must be edited in a new version." };
   if (params.expectedVersion && (
     activeVersion?.id !== params.expectedVersion.id ||
     activeVersion.storage_path !== params.expectedVersion.storagePath
@@ -124,7 +128,7 @@ export async function applyTrackedEditsToDocument(params: {
 
   let raw: ArrayBuffer | null;
   try {
-    raw = activeVersion ? await downloadFile(activeVersion.storage_path) : null;
+    raw = activeVersion ? await readVersionBytes(db, activeVersion, params.signal) : null;
   } catch (error) {
     reportError(error, { tags: { component: "documents", operation: "documents.edit" } });
     return { ok: false, error: "Could not load document bytes." };

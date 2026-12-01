@@ -1,70 +1,18 @@
 import type { DemoCatalogueSettings, DemoCatalogueStatus } from "@mike/contracts";
 import { getOrgRoleOrThrow, isOrgAdmin } from "../../lib/access";
 import type { AuthPrincipal } from "../../lib/auth/types";
-import { getKeyVaultConfig } from "../../lib/config";
-import { readSecretEnv } from "../../lib/envSecrets";
-import { decryptString, encryptString, guardedFetch } from "../../lib/mcp/client";
+import { encryptString } from "../../lib/mcp/client";
 import { isPersonalOrg } from "../../lib/personalOrgs";
-import { isSecretNotFound } from "../../lib/secretNotFound";
 import { failure, internalFailure, ok, type ServiceResult } from "../../lib/serviceResult";
 import type { Db } from "../../lib/supabase";
 import { currentTenant, installTenantId, runWithTenant } from "../../lib/tenantContext";
 import { findTenantMembership } from "../../lib/tenantMemberships";
-import { getTenancyMode } from "../../lib/tenancyMode";
 import { isUuid } from "../../lib/uuid";
-import { CatalogueIslandError, createCatalogueIslandClient, type CatalogueIslandClient } from "./demoCatalogue.island";
+import { CatalogueIslandError, type CatalogueIslandClient } from "./demoCatalogue.island";
+import { normalizeBaseUrl, openCatalogueIsland, readCatalogueConfig } from "../../lib/demoCatalogue/config";
 
 export type CatalogueActor = { userId: string; userEmail?: string; principal?: AuthPrincipal };
-type EncryptedSettings = { base_url: string | null; encrypted_key: string | null; key_iv: string | null; key_tag: string | null };
-type CatalogueConfig = { baseUrl: string | null; readKey: string | null; encrypted?: EncryptedSettings; managed: boolean };
 type CatalogueWorkspace = { orgId: string | null; enabled: boolean; canManage: boolean };
-const MISSING_VAULT_VALUE_TTL_MS = 30_000;
-let missingVaultValues: { vault: string; expiresByName: Map<string, number> } | undefined;
-
-function normalizeBaseUrl(raw: unknown): string | null {
-    if (typeof raw !== "string" || raw.length > 1_000) return null;
-    const url = URL.parse(raw.trim());
-    if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
-    if (!url.pathname.endsWith("/")) url.pathname += "/";
-    return url.toString();
-}
-
-async function keyVaultValue(name: string): Promise<string> {
-    const vault = process.env.KEY_VAULT_NAME;
-    if (!vault) return "";
-    if (missingVaultValues?.vault !== vault) missingVaultValues = { vault, expiresByName: new Map() };
-    const cache = missingVaultValues.expiresByName;
-    if ((cache.get(name) ?? 0) > Date.now()) return "";
-    try {
-        const value = (await getKeyVaultConfig(name)).trim();
-        if (value && value !== "__unset__") {
-            cache.delete(name);
-            return value;
-        }
-    } catch (error) {
-        if (!isSecretNotFound(error)) throw new CatalogueIslandError("unavailable", error);
-    }
-    cache.set(name, Date.now() + MISSING_VAULT_VALUE_TTL_MS);
-    return "";
-}
-
-async function readCatalogueConfig(db: Db): Promise<CatalogueConfig> {
-    const [vaultUrl, vaultKey] = await Promise.all([
-        keyVaultValue("demo-catalogue-url"), keyVaultValue("demo-catalogue-read-key"),
-    ]);
-    // Keep each credential paired with the endpoint from its configuration
-    // source. A partial operator override cannot send a key to a saved URL.
-    if (vaultUrl || vaultKey) return { baseUrl: normalizeBaseUrl(vaultUrl), readKey: vaultKey || null, managed: true };
-    const envUrl = readSecretEnv("DEMO_CATALOGUE_URL");
-    const envKey = readSecretEnv("DEMO_CATALOGUE_READ_KEY");
-    if (envUrl || envKey) return { baseUrl: normalizeBaseUrl(envUrl), readKey: envKey || null, managed: true };
-    if (await getTenancyMode() === "pooled") return { baseUrl: null, readKey: null, managed: true };
-    const { data, error } = await db.from("demo_catalogue_installation")
-        .select("base_url,encrypted_key,key_iv,key_tag").maybeSingle();
-    if (error) throw error;
-    const encrypted = (data ?? undefined) as EncryptedSettings | undefined;
-    return { baseUrl: normalizeBaseUrl(encrypted?.base_url), readKey: null, managed: false, encrypted };
-}
 
 export async function readCatalogueWorkspace(db: Db, actor: CatalogueActor, workspace: unknown): Promise<ServiceResult<CatalogueWorkspace>> {
     if (workspace === undefined || workspace === null || workspace === "personal") {
@@ -87,7 +35,7 @@ async function canConfigureInstallation(actor: CatalogueActor): Promise<boolean>
     return membership?.tenantId === tenantId && membership.role === "TenantAdmin";
 }
 
-function configured(config: CatalogueConfig): boolean {
+function configured(config: Awaited<ReturnType<typeof readCatalogueConfig>>): boolean {
     return Boolean(config.baseUrl && (config.readKey || config.encrypted?.encrypted_key));
 }
 
@@ -95,7 +43,7 @@ export async function catalogueSettings(db: Db, actor: CatalogueActor, workspace
     const member = await readCatalogueWorkspace(db, actor, workspace);
     if (!member.ok) return member;
     if (!member.data.orgId) return ok({ enabled: false, configured: false, managed: true, canManage: false, canConfigure: false, baseUrl: null });
-    let config: CatalogueConfig;
+    let config: Awaited<ReturnType<typeof readCatalogueConfig>>;
     try {
         config = await readCatalogueConfig(db);
     } catch (error) {
@@ -160,27 +108,12 @@ export async function updateCatalogueSettings(
     return catalogueSettings(db, actor, workspace);
 }
 
-let cachedClient: { baseUrl: string; readKey: string; island: CatalogueIslandClient } | undefined;
-
 export async function openCatalogue(
     db: Db, actor: CatalogueActor, workspace: unknown,
 ): Promise<ServiceResult<{ orgId: string; island: CatalogueIslandClient }>> {
     const member = await readCatalogueWorkspace(db, actor, workspace);
     if (!member.ok) return member;
     if (!member.data.orgId || !member.data.enabled) return failure("not_found", "Harvey Labs examples are disabled.");
-    const config = await readCatalogueConfig(db);
-    const readKey = config.readKey ?? (config.encrypted
-        ? await decryptString(config.encrypted.encrypted_key, config.encrypted.key_iv, config.encrypted.key_tag) : null);
-    if (!config.baseUrl || !readKey) return failure("unavailable", "The demo catalogue is unavailable.", "demo_catalogue_unavailable");
-    if (!cachedClient || cachedClient.baseUrl !== config.baseUrl || cachedClient.readKey !== readKey) {
-        cachedClient = {
-            baseUrl: config.baseUrl,
-            readKey,
-            island: createCatalogueIslandClient({
-                baseUrl: config.baseUrl, readKey,
-                request: (url, init) => guardedFetch(url, init, { label: "Catalogue island URL" }),
-            }),
-        };
-    }
-    return ok({ orgId: member.data.orgId, island: cachedClient.island });
+    const opened = await openCatalogueIsland(db);
+    return opened.ok ? ok({ ...opened.data, orgId: member.data.orgId }) : opened;
 }

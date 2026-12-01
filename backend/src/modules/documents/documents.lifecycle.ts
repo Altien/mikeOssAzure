@@ -6,6 +6,7 @@ import {
   completeInlineDocumentCleanup,
 } from "./documents.cleanupJobs";
 import { type Db } from "../../lib/supabase";
+import type { DemoSource } from "../../lib/demoCatalogue/versionContent";
 
 export type NewDocumentVersion = {
   id?: string;
@@ -31,6 +32,22 @@ export type DocumentVersionRecord = NewDocumentVersion & {
 };
 
 type CatalogueClaim = { p_job_id: string; p_attempt: number; p_token: string | null; p_document_index: number };
+
+/** Publish a linked base version and advance the worker's progress atomically. */
+export async function publishLinkedDemoDocument(db: Db, args: {
+  claim: CatalogueClaim;
+  folderId?: string;
+  version: Pick<NewDocumentVersion, "id" | "document_id" | "filename" | "file_type" | "size_bytes">;
+  demoSource: DemoSource;
+}): Promise<boolean> {
+  const { document_id, ...metadata } = args.version;
+  const { data, error } = await db.rpc("publish_linked_demo_document", {
+    ...args.claim, p_document_id: document_id, p_folder_id: args.folderId ?? null,
+    p_version: metadata, p_demo_source: args.demoSource,
+  });
+  if (error) throw error;
+  return data === true;
+}
 
 /** Persist responsibility for reclaiming bytes before the asynchronous copy. */
 export async function reserveCatalogueDocument(db: Db, claim: CatalogueClaim, storagePath: string): Promise<string | null> {

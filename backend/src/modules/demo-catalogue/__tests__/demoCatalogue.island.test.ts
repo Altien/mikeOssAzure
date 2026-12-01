@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { createCatalogueIslandClient } from "../demoCatalogue.island";
 
@@ -98,6 +99,32 @@ describe("catalogue island client against a fake island", () => {
         const source = await client(request).getDocumentSource(id, 2, document, new AbortController().signal);
         expect(source.text).toBeUndefined();
         expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it("verifies linked text bytes and preserves the exact search offsets", async () => {
+        const document = version.documents[0];
+        const text = "\uFEFFFacts\0 and evidence";
+        const contents = new TextEncoder().encode(text);
+        const textSha256 = createHash("sha256").update(contents).digest("hex");
+        const textFormatVersion = "mike-extracted-text-v1";
+        const source = { taskId: id, taskVersion: 2, documentId: document.id, sha256: document.sha256,
+            textSha256, textFormatVersion, textSize: contents.length };
+        const request = vi.fn(async (url: URL, init: RequestInit) => {
+            const blob = `https://example.blob.core.windows.net/documents/sha256/${document.sha256}`;
+            if (url.hostname === "island.example") {
+                expect(url.pathname).toBe(`/api/v1/tasks/${encodeURIComponent(id)}/versions/2/documents/facts/links`);
+                return Response.json({ fileUrl: `${blob}?sp=r&sr=b&sig=x`,
+                    textUrl: `${blob}/text/${textFormatVersion}/${textSha256}?sp=r&sr=b&sig=x`,
+                    textFormatVersion, expiresAt: "2099-01-01T00:00:00Z" });
+            }
+            expect(new Headers(init.headers).has("authorization")).toBe(false);
+            return new Response(contents);
+        });
+        const island = client(request);
+        const signal = new AbortController().signal;
+        await expect(island.readLinkedText(source, signal)).resolves.toBe(text);
+        await expect(island.readLinkedText({ ...source, textSha256: "b".repeat(64) }, signal)).rejects.toMatchObject({ kind: "unavailable" });
+        expect(request).toHaveBeenCalledTimes(3);
     });
 
     it.each(["https://example.test", "https://example.blob.core.windows.net.evil.test", "http://example.blob.core.windows.net"])(
