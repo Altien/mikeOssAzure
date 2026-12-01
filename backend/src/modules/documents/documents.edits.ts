@@ -3,7 +3,10 @@
 
 import { randomUUID } from "node:crypto";
 import { downloadFile, uploadFile, deleteFileBestEffort, versionStorageKey } from "../../lib/storage";
-import { resolveTrackedChange } from "../../lib/docxTrackedChanges";
+import { resolveDocxRevisions } from "../../lib/docxEditEngine";
+// Upstream divergence (sync-log: 7b93e3ea): upstream also imports
+// buildDownloadUrl here; dev resolution responses carry no download_url, so
+// the import stays out.
 import { contentSha256, loadActiveVersion } from "../../lib/documentVersions";
 import { ensureDocAccess } from "../../lib/access";
 import { can, DOCUMENT_EDIT_FORBIDDEN } from "../../lib/permissions";
@@ -147,12 +150,14 @@ async function resolveEditOnce(
     const wIds = [edit.del_w_id, edit.ins_w_id].filter(
         (v): v is string => typeof v === "string" && v.length > 0,
     );
-    const { bytes: resolvedBytes, found } = await resolveTrackedChange(
+    // One id names the whole decision: a paragraph's words and its mark, or
+    // both halves of a substitution, are resolved together.
+    const { bytes: resolvedBytes, found } = await resolveDocxRevisions(
         Buffer.from(raw),
         wIds,
         mode,
     );
-    devLog(`[edit-resolution] resolveTrackedChange result`, {
+    devLog(`[edit-resolution] resolveDocxRevisions result`, {
         mode,
         change_id: edit.change_id,
         wIds,

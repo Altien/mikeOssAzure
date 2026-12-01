@@ -3,7 +3,8 @@
 import crypto from "node:crypto";
 import { can, ensureDocAccess } from "../../lib/access";
 import { AppError } from "../../lib/appError";
-import { applyTrackedEdits, type EditInput } from "../../lib/docxTrackedChanges";
+import { applyDocxEdits } from "../../lib/docxEditEngine";
+import type { EditInput } from "../../lib/docxTrackedChanges";
 import { contentSha256 } from "../../lib/documentVersions";
 import { deleteFileBestEffort, uploadFile } from "../../lib/storage";
 import { readVersionBytes, type DemoSource } from "../../lib/demoCatalogue/versionContent";
@@ -98,7 +99,7 @@ export async function prepareDocumentReviewEdits(db: Db, args: {
   const { data: profile, error: profileError } = await db.from("user_profiles")
     .select("display_name, email").eq("user_id", args.userId).maybeSingle();
   if (profileError) throw profileError;
-  const edited = await applyTrackedEdits(Buffer.from(raw), args.edits.map(({ edit }) => edit), {
+  const edited = await applyDocxEdits(Buffer.from(raw), args.edits.map(({ edit }) => edit), {
     author: profileAttributionName(profile, "Mike"),
   });
   if (!edited.changes.length) return null;
@@ -130,8 +131,8 @@ export async function prepareDocumentReviewEdits(db: Db, args: {
       file_type: "docx", size_bytes: edited.bytes.byteLength, page_count: null,
       content_sha256: contentSha256(edited.bytes),
     },
-    edits: edited.changes.map((change, index) => ({
-      id: crypto.randomUUID(), finding_index: applied[index].findingIndex,
+    edits: edited.changes.map((change) => ({
+      id: crypto.randomUUID(), finding_index: args.edits[change.index].findingIndex,
       change_id: change.id, del_w_id: change.delId ?? null, ins_w_id: change.insId ?? null,
       deleted_text: change.deletedText, inserted_text: change.insertedText,
       context_before: change.contextBefore, context_after: change.contextAfter, reason: change.reason,

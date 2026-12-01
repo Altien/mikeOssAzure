@@ -1,4 +1,8 @@
-import type { AssistantEvent as WireAssistantEvent, ProjectLabel } from "@mike/contracts";
+import type {
+  AssistantEvent as WireAssistantEvent,
+  EditAnnotation as WireEditAnnotation,
+  ProjectLabel,
+} from "@mike/contracts";
 // Shared TypeScript types for Mike AI legal assistant
 // Upstream divergence (OSS-6, dev-only authority trace): the one dev
 // addition to this otherwise-verbatim file is the AuthorityTraceAssistantEvent
@@ -220,6 +224,14 @@ export interface EditAnnotation {
   context_after?: string;
   reason?: string;
   status: "pending" | "accepted" | "rejected";
+  /** What the change does; absent means a text substitution. */
+  op?: WireEditAnnotation["op"];
+  /** Every revision id the change carries in the file. */
+  w_ids?: string[];
+  /** The words a `format` change restyles. */
+  target_text?: string;
+  /** The formatting a `format` change applies. */
+  font?: WireEditAnnotation["font"];
 }
 
 export type AskInputItem = SharedAskInputItem;

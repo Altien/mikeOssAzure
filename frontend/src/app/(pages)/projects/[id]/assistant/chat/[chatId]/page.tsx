@@ -59,6 +59,7 @@ import {
     type ProjectChatPanelHandle,
 } from "@/app/components/projects/ProjectChatPanel";
 import { useProjectPicker } from "@/app/hooks/useProjectPicker";
+import { onDocEditAdopted } from "@/app/lib/docxLiveEdit";
 import {
     isExternalFileDrag,
     isDocumentViewerDrag,
@@ -614,6 +615,25 @@ export default function ProjectAssistantChatPage() {
             },
         );
     };
+
+    // An open editor that replayed an assistant edit holds the new version.
+    // A tab pinned to the version it came from moves with it; an unpinned tab
+    // already follows the document's current version.
+    useEffect(
+        () =>
+            onDocEditAdopted(({ documentId, fromVersionId, versionId }) =>
+                setTabs((prev) =>
+                    prev.map((tab) =>
+                        tab.documentId === documentId &&
+                        tab.versionId != null &&
+                        tab.versionId === fromVersionId
+                            ? { ...tab, versionId }
+                            : tab,
+                    ),
+                ),
+            ),
+        [],
+    );
 
     const patchTab = useCallback(
         (documentId: string, patch: Partial<ProjectDocumentTab>) => {
