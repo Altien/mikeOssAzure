@@ -107,13 +107,17 @@ describe("mergeAssistantSidePanelTab", () => {
                 status: "pending",
             },
         };
-        const first = mergeAssistantSidePanelTab(documentTab(), edit);
-        const second = mergeAssistantSidePanelTab(first, edit);
+        // Dev: AssistantSidePanelTab also holds the Authority Trace tab
+        // (src/altien), which has no focus or refetch key, so the merged tabs
+        // are narrowed to the document-backed kinds here.
+        type DocumentBackedTab = Exclude<AssistantSidePanelTab, { kind: "authority_trace" }>;
+        const first = mergeAssistantSidePanelTab(documentTab(), edit) as DocumentBackedTab;
+        const second = mergeAssistantSidePanelTab(first, edit) as DocumentBackedTab;
 
         expect(first.focusKey).toBe(1);
         expect(second.focusKey).toBe(2);
         // Opening a highlight must not put back the file it replaced.
-        expect(mergeAssistantSidePanelTab({ ...first, refetchKey: 3 }, edit).refetchKey).toBe(3);
+        expect((mergeAssistantSidePanelTab({ ...first, refetchKey: 3 }, edit) as DocumentBackedTab).refetchKey).toBe(3);
     });
 });
 
