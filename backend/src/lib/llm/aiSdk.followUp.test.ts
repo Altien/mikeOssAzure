@@ -7,6 +7,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { FOLLOW_UP_FINISH_REASON, PROVIDER_WEB_SEARCH_TOOL, streamAiSdk } from "./aiSdk";
+import { MAX_LENGTH_CONTINUATIONS } from "./lengthContinuation";
 import type { NormalizedToolCall, OpenAIToolSchema } from "./types";
 import {
   callStep,
@@ -142,13 +143,17 @@ describe("follow-up step", () => {
   });
 
   it("does not check an answer cut off at the output limit", async () => {
-    const model = await makeModel([step(...text("Answer [1] that was cut"), finish("length"))]);
+    // Dev divergence (sync-log: 1f39f630): dev continues a reply cut off
+    // mid-text (lengthContinuation.ts, up to MAX_LENGTH_CONTINUATIONS calls),
+    // so the answer only ends cut off once every continuation was cut off too.
+    const cut = () => step(...text("Answer [1] that was cut"), finish("length"));
+    const model = await makeModel([cut(), ...Array.from({ length: MAX_LENGTH_CONTINUATIONS }, cut)]);
     const followUp = vi.fn(() => FOLLOW_UP);
 
     await streamAiSdk({ ...base, followUp, runTools: okRunTools }, config(model));
 
     expect(followUp).not.toHaveBeenCalled();
-    expect(model.doStreamCalls.length).toBe(1);
+    expect(model.doStreamCalls.length).toBe(1 + MAX_LENGTH_CONTINUATIONS);
   });
 
   it("keeps the finished answer when the follow-up step fails", async () => {
@@ -163,7 +168,8 @@ describe("follow-up step", () => {
     expect(result.fullText).toBe("Answer [1].");
     expect(warned).toHaveBeenCalledWith(
       "[llm/follow-up] follow-up step failed; answer kept",
-      { provider: "ollama", category: expect.any(String) },
+      // Dev: the shared mock config's provider is openai (dev has no Ollama).
+      { provider: "openai", category: expect.any(String) },
     );
     warned.mockRestore();
   });
