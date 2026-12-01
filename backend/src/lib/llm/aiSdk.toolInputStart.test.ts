@@ -50,10 +50,14 @@ describe("tool input start", () => {
       },
       config(model),
     );
-    expect(seen).toEqual([
-      "input:c1:read_document",
-      `call:c1:${input}`,
-      "run",
-    ]);
+    // Dev divergence (sync-log: 8d56ace8): dev's streamAiSdk reads the SDK
+    // stream through continueAfterLength, so the step's tool batch can start
+    // ("run") before the consumer sees the completed tool-call part. Upstream
+    // asserts call-before-run; dev asserts only what this change guarantees:
+    // the input start is reported first, and the completed call still follows.
+    expect(seen[0]).toBe("input:c1:read_document");
+    expect([...seen].sort()).toEqual(
+      ["input:c1:read_document", `call:c1:${input}`, "run"].sort(),
+    );
   });
 });
