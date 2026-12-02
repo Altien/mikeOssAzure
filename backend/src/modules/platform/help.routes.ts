@@ -80,7 +80,15 @@ helpRouter.get("/articles/:slug", (req, res) => {
     if (!file || !fs.existsSync(file)) {
         return res.status(404).json({ detail: "Help article not found" });
     }
-    const markdown = fs.readFileSync(file, "utf8");
+    // Guides are shared by every install, but the Word add-in lives at an
+    // address unique to each one; fill it in so the install guide is exact.
+    const addinOrigin = process.env.WORD_ADDIN_URL?.trim().replace(/\/+$/, "");
+    const manifestUrl = addinOrigin
+        ? `${addinOrigin}/manifest.xml`
+        : "(the Word add-in is not configured on this installation; ask your administrator)";
+    const markdown = fs
+        .readFileSync(file, "utf8")
+        .replaceAll("{{WORD_ADDIN_MANIFEST_URL}}", manifestUrl);
     return res.json({
         slug: req.params.slug,
         title: readTitle(file, req.params.slug),
