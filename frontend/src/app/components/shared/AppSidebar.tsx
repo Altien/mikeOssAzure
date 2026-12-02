@@ -17,6 +17,7 @@ import {
     ChevronDown,
     PackageOpen,
     Loader2,
+    CircleHelp,
 } from "lucide-react";
 import { useAuth } from "@/app/contexts/AuthContext";
 import { useUserProfile } from "@/app/contexts/UserProfileContext";
@@ -1037,6 +1038,13 @@ export function AppSidebar({ isOpen, onToggle }: AppSidebarProps) {
                                       )}
                                   </DropdownItem>
                               ) : null}
+                              <DropdownItem
+                                  onSelect={() => router.push("/help")}
+                                  className="h-8 gap-2 rounded-md px-2 py-2 text-sm font-medium text-gray-700 hover:text-gray-700 focus:text-gray-700 data-[selected=true]:text-gray-900 data-[selected=true]:hover:text-gray-900 data-[selected=true]:focus:text-gray-900"
+                              >
+                                  <CircleHelp className="h-4 w-4 text-black" />
+                                  Help
+                              </DropdownItem>
                               <DropdownItem
                                   onSelect={() => {
                                       void handleSignOut();

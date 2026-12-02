@@ -8,6 +8,7 @@ import { AppSidebar } from "./AppSidebar";
 
 const state = vi.hoisted(() => ({
   signOut: vi.fn(),
+  push: vi.fn(),
   pathname: "/assistant",
   chats: [] as Array<{
     id: string;
@@ -19,7 +20,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: state.push }),
   usePathname: () => state.pathname,
 }));
 
@@ -81,6 +82,16 @@ describe("AppSidebar account dropdown", () => {
     expect(screen.queryByRole("menuitem", { name: "My Activity" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "History" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "Memory" })).toBeNull();
+  });
+
+  it("opens the help guides from the account menu", async () => {
+    const user = userEvent.setup();
+    render(<AppSidebar isOpen onToggle={vi.fn()} />);
+
+    await user.click(screen.getByText("Alice").closest("button")!);
+    await user.click(screen.getByRole("menuitem", { name: "Help" }));
+
+    expect(state.push).toHaveBeenCalledWith("/help");
   });
 
   it("shows the IDE navigation directly below Assistant", () => {
