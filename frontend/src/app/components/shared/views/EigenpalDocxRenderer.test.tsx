@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { docxModules } from "@/app/lib/docxReviewModule";
@@ -8,15 +9,17 @@ const state = vi.hoisted(() => ({
     props: {} as Record<string, unknown>,
     user: { id: "user-1", email: "reviewer@example.test" } as { id: string; email: string } | null,
     name: "Signed-in reviewer" as string | null,
+    failure: null as { code: string; reason: string } | null,
+    review: {} as Record<string, unknown>,
 }));
-vi.mock("@docx-editor.dev/react", () => ({ DocxEditor: (props: Record<string, unknown>) => { state.props = props; return <div><div className="docx-toolbar" role="toolbar" /><div className="docx-paginated-surface" /><div className="docx-editor__scroll-container" /></div>; } }));
+vi.mock("@docx-editor.dev/react", () => ({ useOpenFailure: () => ({ failure: state.failure }), DocxEditor: (props: Record<string, unknown>) => { state.props = props; return <div>{props.children as ReactNode}<div className="docx-toolbar" role="toolbar" /><div className="docx-paginated-surface" /><div className="docx-editor__scroll-container" /></div>; } }));
 vi.mock("@docx-editor.dev/fonts", () => ({ packagedFonts: () => ({}) }));
-vi.mock("./DocxReviewPanel", () => ({ DocxReviewPanel: () => null }));
+vi.mock("./DocxReviewPanel", () => ({ DocxReviewPanel: (props: Record<string, unknown>) => { state.review = props; return null; } }));
 vi.mock("@/app/contexts/AuthContext", () => ({ useOptionalAuth: () => ({ user: state.user }) }));
 vi.mock("@/app/contexts/UserProfileContext", () => ({ useOptionalUserProfile: () => ({ profile: { displayName: state.name } }) }));
 
 it("registers the open-source review module and updates author without replacing document bytes", () => {
-    const props = { bytes: new ArrayBuffer(1), mode: "edit" as const, onReady: vi.fn(), onError: vi.fn(), onChange: vi.fn() };
+    const props = { bytes: new ArrayBuffer(1), mode: "edit" as const, onReady: vi.fn(), onError: vi.fn(), onRefused: vi.fn(), onChange: vi.fn() };
     const { rerender } = render(<DocxRenderer {...props} />);
     const document = state.props.document;
     expect(state.props.modules).toBe(docxModules);
@@ -36,7 +39,7 @@ it("registers the open-source review module and updates author without replacing
 
 
 it("locks the native editor when Edit is off without replacing its document", () => {
-    const props = { bytes: new ArrayBuffer(1), mode: "edit" as const, onReady: vi.fn(), onError: vi.fn() };
+    const props = { bytes: new ArrayBuffer(1), mode: "edit" as const, onReady: vi.fn(), onError: vi.fn(), onRefused: vi.fn() };
     const { rerender } = render(<DocxRenderer {...props} toolbarVisible={false} />);
     const document = state.props.document;
     expect(state.props.mode).toBe("view");
@@ -52,7 +55,7 @@ it("locks the native editor when Edit is off without replacing its document", ()
 
 it("toggles navigation from More and follows the panel close action", async () => {
     const user = userEvent.setup();
-    const props = { bytes: new ArrayBuffer(1), mode: "edit" as const, onReady: vi.fn(), onError: vi.fn() };
+    const props = { bytes: new ArrayBuffer(1), mode: "edit" as const, onReady: vi.fn(), onError: vi.fn(), onRefused: vi.fn() };
     const { unmount } = render(<DocxRenderer {...props} />);
     const editor = {
         snapshot: () => ({ reviewPaneOpen: false }),
@@ -83,9 +86,117 @@ it("toggles navigation from More and follows the panel close action", async () =
 });
 
 
+vi.mock("./docxReplay", () => ({ replayDocEdit: vi.fn() }));
+
+it("activates an inserted paragraph's whole decision when given every id it carries", () => {
+    const onReady = vi.fn();
+    render(<DocxRenderer bytes={new ArrayBuffer(1)} mode="edit" onReady={onReady} onError={vi.fn()} onRefused={vi.fn()} />);
+    const editor = {
+        snapshot: () => ({ reviewPaneOpen: false }),
+        on: vi.fn().mockReturnValue(vi.fn()),
+        // The paragraph's words and its mark are one decision with two ids.
+        getReviewItems: () => [{
+            kind: "revision", key: "inserted-paragraph", isActive: false,
+            item: { addresses: [{ id: "12" }, { id: "11" }], ranges: [{ partName: "/word/document.xml", start: { paragraphId: "p" } }] },
+        }],
+        setActiveReviewItem: vi.fn().mockReturnValue({ ok: true }),
+        clearHighlights: vi.fn(),
+    };
+    act(() => (state.props.onReady as (editor: unknown) => void)(editor));
+    const surface = onReady.mock.calls[0][0];
+
+    expect(surface.activateRevision({ ins: "11", all: ["11", "12"] })).toBe(true);
+    expect(editor.setActiveReviewItem).toHaveBeenLastCalledWith("inserted-paragraph", { reveal: "center" });
+});
+
+it("lifts a locked viewer's read-only mode only for the length of a replayed edit", async () => {
+    const { replayDocEdit } = await import("./docxReplay");
+    const onReady = vi.fn();
+    render(<DocxRenderer bytes={new ArrayBuffer(1)} mode="edit" toolbarVisible={false} onReady={onReady} onError={vi.fn()} onRefused={vi.fn()} />);
+    expect(state.props.mode).toBe("view");
+    // The editor follows the mode it is given, as the real one does.
+    const editor = {
+        snapshot: () => ({ reviewPaneOpen: false, editingMode: state.props.mode === "view" ? "viewing" : "editing" }),
+        on: vi.fn().mockReturnValue(vi.fn()),
+    };
+    act(() => (state.props.onReady as (editor: unknown) => void)(editor));
+    const surface = onReady.mock.calls[0][0];
+    const replay = { steps: [] } as never;
+    let modeDuringReplay: unknown;
+    vi.mocked(replayDocEdit).mockImplementation(async () => {
+        modeDuringReplay = state.props.mode;
+        return true;
+    });
+
+    // The unlock is a render: let it commit, as it does between frames in a browser.
+    let running!: Promise<boolean>;
+    act(() => { running = surface.replayEdit(replay, ["7"]); });
+    let taken: boolean | undefined;
+    await act(async () => { taken = await running; });
+
+    expect(taken).toBe(true);
+    expect(replayDocEdit).toHaveBeenCalledWith(editor, replay, ["7"]);
+    expect(modeDuringReplay).toBe("edit");
+    expect(state.props.mode).toBe("view");
+});
+
+it("lifts a locked viewer's read-only mode for a tracked change its reader decides, and reports the decision", async () => {
+    const onRevisionsResolved = vi.fn();
+    render(<DocxRenderer bytes={new ArrayBuffer(1)} mode="edit" toolbarVisible={false} onRevisionsResolved={onRevisionsResolved}
+        onReady={vi.fn()} onError={vi.fn()} onRefused={vi.fn()} />);
+    const editor = {
+        snapshot: () => ({ reviewPaneOpen: false, editingMode: state.props.mode === "view" ? "viewing" : "editing" }),
+        on: vi.fn().mockReturnValue(vi.fn()),
+    };
+    act(() => (state.props.onReady as (editor: unknown) => void)(editor));
+    expect(state.review.onRevisionsResolved).toBe(onRevisionsResolved);
+    const unlock = state.review.unlock as <T>(action: () => T) => Promise<T | null>;
+
+    let running!: Promise<string | null>;
+    act(() => { running = unlock(() => String(state.props.mode)); });
+    let modeDuring: string | null | undefined;
+    await act(async () => { modeDuring = await running; });
+
+    expect(modeDuring).toBe("edit");
+    expect(state.props.mode).toBe("view");
+});
+
+it("offers no unlock, and takes no replay, where the reader may not edit at all", async () => {
+    const { replayDocEdit } = await import("./docxReplay");
+    vi.mocked(replayDocEdit).mockClear();
+    const onReady = vi.fn();
+    // A viewer without permission is given the document's own mode and no toolbar.
+    render(<DocxRenderer bytes={new ArrayBuffer(1)} mode="edit" toolbarVisible={false} readOnly
+        onReady={onReady} onError={vi.fn()} onRefused={vi.fn()} />);
+    act(() => (state.props.onReady as (editor: unknown) => void)({
+        snapshot: () => ({ reviewPaneOpen: false, editingMode: "viewing" }),
+        on: vi.fn().mockReturnValue(vi.fn()),
+    }));
+
+    expect(state.review.unlock).toBeUndefined();
+    await expect(onReady.mock.calls[0][0].replayEdit({ steps: [] }, [])).resolves.toBe(false);
+    expect(replayDocEdit).not.toHaveBeenCalled();
+    expect(state.props.mode).toBe("view");
+});
+
+it("never replays into a viewer that was opened read-only", async () => {
+    const { replayDocEdit } = await import("./docxReplay");
+    vi.mocked(replayDocEdit).mockClear();
+    const onReady = vi.fn();
+    render(<DocxRenderer bytes={new ArrayBuffer(1)} mode="view" onReady={onReady} onError={vi.fn()} onRefused={vi.fn()} />);
+    act(() => (state.props.onReady as (editor: unknown) => void)({
+        snapshot: () => ({ reviewPaneOpen: false, editingMode: "viewing" }),
+        on: vi.fn().mockReturnValue(vi.fn()),
+    }));
+
+    await expect(onReady.mock.calls[0][0].replayEdit({ steps: [] }, [])).resolves.toBe(false);
+    expect(replayDocEdit).not.toHaveBeenCalled();
+    expect(state.props.mode).toBe("view");
+});
+
 it("activates the exact native body revision, including paired replacements, and clears only its own highlight", () => {
     const onReady = vi.fn();
-    render(<DocxRenderer bytes={new ArrayBuffer(1)} mode="edit" onReady={onReady} onError={vi.fn()} />);
+    render(<DocxRenderer bytes={new ArrayBuffer(1)} mode="edit" onReady={onReady} onError={vi.fn()} onRefused={vi.fn()} />);
     const revision = (key: string, ids: string[], partName: string, paragraphId: string) => ({
         kind: "revision", key, isActive: false,
         item: { addresses: ids.map((id) => ({ id })), ranges: [{ partName, start: { paragraphId } }] },
@@ -132,7 +243,7 @@ it.each([
     { ids: { del: "7" }, anchor: 4, head: 12 },
 ])("selects only the $ids half of a native replacement that pairs it with another edit", ({ ids, anchor, head }) => {
     const onReady = vi.fn();
-    render(<DocxRenderer bytes={new ArrayBuffer(1)} mode="edit" onReady={onReady} onError={vi.fn()} />);
+    render(<DocxRenderer bytes={new ArrayBuffer(1)} mode="edit" onReady={onReady} onError={vi.fn()} onRefused={vi.fn()} />);
     const position = (offset: number) => ({ paragraphId: "p", offset });
     const range = (start: number, end: number) => ({ partName: "/word/document.xml", start: position(start), end: position(end) });
     const editor = {
@@ -160,7 +271,7 @@ it.each([
 
 it.each([false, true])("selects both separated revision ranges across paragraphs=%s and preserves subsequent user selection", (crossParagraphs) => {
     const onReady = vi.fn();
-    render(<DocxRenderer bytes={new ArrayBuffer(1)} mode="edit" onReady={onReady} onError={vi.fn()} />);
+    render(<DocxRenderer bytes={new ArrayBuffer(1)} mode="edit" onReady={onReady} onError={vi.fn()} onRefused={vi.fn()} />);
     const anchor = { paragraphId: "first", offset: 7 };
     const head = { paragraphId: crossParagraphs ? "last" : "first", offset: 80 };
     const revision = (key: string, id: string, start: typeof anchor, end: typeof anchor) => ({
@@ -202,7 +313,7 @@ it.each([false, true])("selects both separated revision ranges across paragraphs
 
 it("paints a citation across table cells without touching the selection, centres it, and clears it on deselect", () => {
     const onReady = vi.fn();
-    render(<DocxRenderer bytes={new ArrayBuffer(1)} mode="edit" onReady={onReady} onError={vi.fn()} />);
+    render(<DocxRenderer bytes={new ArrayBuffer(1)} mode="edit" onReady={onReady} onError={vi.fn()} onRefused={vi.fn()} />);
     const first = { blockId: "first-cell", paragraphIndex: 0, start: 0, length: 2, text: "P1" };
     const last = { blockId: "last-cell", paragraphIndex: 1, start: 2, length: 5, text: "hours" };
     const lastCell = { blockId: "last-cell", paragraphIndex: 1, start: 0, length: 1, text: "4" };
@@ -241,7 +352,7 @@ it("paints a citation across table cells without touching the selection, centres
 });
 
 it("keeps font failures non-fatal and permits dismissing their warning", () => {
-    const props = { bytes: new ArrayBuffer(1), mode: "edit" as const, onReady: vi.fn(), onError: vi.fn() };
+    const props = { bytes: new ArrayBuffer(1), mode: "edit" as const, onReady: vi.fn(), onError: vi.fn(), onRefused: vi.fn() };
     render(<DocxRenderer {...props} />);
     const document = state.props.document;
     act(() => (state.props.onFontError as (error: Error) => void)(new Error("private font URL")));
@@ -258,4 +369,18 @@ it("keeps font failures non-fatal and permits dismissing their warning", () => {
     }));
     expect(props.onError).toHaveBeenCalledOnce();
     expect(props.onReady).not.toHaveBeenCalled();
+});
+
+it("turns off the packaged open-failure dialog and reports a refusal, even after the editor is ready", () => {
+    const props = { bytes: new ArrayBuffer(1), mode: "view" as const, onReady: vi.fn(), onError: vi.fn(), onRefused: vi.fn() };
+    const { rerender } = render(<DocxRenderer {...props} />);
+    expect(state.props.openFailure).toBe(false);
+    expect(props.onRefused).not.toHaveBeenCalled();
+    state.failure = { code: "open.zip-invalid-entry-name", reason: "damaged" };
+    try {
+        rerender(<DocxRenderer {...props} />);
+        expect(props.onRefused).toHaveBeenCalledOnce();
+    } finally {
+        state.failure = null;
+    }
 });

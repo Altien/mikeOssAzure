@@ -142,7 +142,7 @@ export function ReasoningContent({
                 <div
                     aria-hidden="true"
                     data-slot="reasoning-scroll-fade"
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-10 backdrop-blur-xs [mask-image:linear-gradient(to_bottom,transparent,black)]"
+                    className="activity-scroll-fade pointer-events-none absolute inset-x-0 bottom-0 h-12"
                 />
             )}
         </div>
@@ -606,6 +606,7 @@ export function CitationsRecordedBlock({
         recorded && `${removedRefs.length ? "recorded" : "Recorded"} ${plural(refs.length, "citation", "citations")}`,
     ].filter(Boolean).join(" and ");
     const failed = !isStreaming && !interrupted && !changes;
+    const showsSources = recorded && !isStreaming && sources.length > 0;
     const label = isStreaming
         ? "Recording citations"
         : interrupted
@@ -632,10 +633,10 @@ export function CitationsRecordedBlock({
                 <EventLabel className="shrink-0">
                     {label}
                     {isStreaming ? "..." : null}
+                    {showsSources ? " from" : null}
                 </EventLabel>
-                {recorded && !isStreaming && sources.length > 0 ? (
+                {showsSources ? (
                     <>
-                        <span className="shrink-0">from</span>
                         {sources.map((source, index) => (
                             <span
                                 key={source.ref}

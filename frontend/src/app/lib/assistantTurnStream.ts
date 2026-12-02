@@ -13,8 +13,10 @@ import {
 } from "@/app/lib/citationsRecorded";
 import type { AssistantEvent, Citation } from "@/app/components/shared/types";
 import type { AssistantTurnHandle } from "@/app/lib/assistantTurnTypes";
+import { offerDocEdit } from "@/app/lib/docxLiveEdit";
 import type {
   ConnectorApprovalItem,
+  DocEditReplay,
   WebSource,
 } from "@mike/contracts";
 
@@ -1482,6 +1484,30 @@ export async function consumeAssistantTurnStream(
               isStreaming: false,
             }),
           );
+          // An editor that has this document open can make the same change in
+          // its own session, which keeps the reader's undo history. The steps
+          // describe this moment only, so they are never kept with the event.
+          const replay = data.replay as DocEditReplay | undefined;
+          if (
+            replay &&
+            Array.isArray(replay.steps) &&
+            typeof data.document_id === "string" &&
+            typeof data.version_id === "string"
+          ) {
+            void offerDocEdit({
+              documentId: data.document_id,
+              versionId: data.version_id,
+              versionNumber:
+                typeof data.version_number === "number"
+                  ? data.version_number
+                  : null,
+              replay,
+              revisionIds: (Array.isArray(data.annotations)
+                ? (data.annotations as { w_ids?: string[] }[])
+                : []
+              ).flatMap((annotation) => annotation.w_ids ?? []),
+            });
+          }
           pushThinkingPlaceholder();
           continue;
         }
@@ -1504,6 +1530,13 @@ export async function consumeAssistantTurnStream(
           // against a streaming block.
           finalizeStreamingContent();
           clearStreamingPlaceholders();
+          // A citations step opens when the model starts writing the call;
+          // one cut off before the call was complete never gets its result.
+          updateMatchingEvent(isRecordingCitations, (event) => ({
+            ...event,
+            isStreaming: false,
+            interrupted: true,
+          }));
           updateLatestAssistantMessage((message) => ({
             ...message,
             citations: incoming,

@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TextButtonUI } from "@mike/ui";
-import { DocxEditor } from "@docx-editor.dev/react";
+import { DocxEditor, useOpenFailure } from "@docx-editor.dev/react";
 import type { Editor, ReviewPosition, ReviewRevisionPlacement } from "@docx-editor.dev/core/contracts/editor";
 import { packagedFonts } from "@docx-editor.dev/fonts";
 import { useOptionalAuth } from "@/app/contexts/AuthContext";
@@ -11,6 +11,7 @@ import { docxModules } from "@/app/lib/docxReviewModule";
 import { DocxReviewPanel } from "./DocxReviewPanel";
 import { DocxNavigationMenu } from "./DocxNavigationMenu";
 import { findDocxQuote } from "./docxQuoteSelection";
+import { replayDocEdit } from "./docxReplay";
 import "@docx-editor.dev/core/styles/editor.css";
 import styles from "./EigenpalDocxRenderer.module.css";
 import type { DocxRendererProps } from "./DocxRenderer.types";
@@ -36,7 +37,17 @@ function editRanges(revision: ReviewRevisionPlacement, ins?: string | null, del?
     return owns(del) ? item.ranges.slice(0, split) : item.ranges.slice(split);
 }
 
-export default function DocxRenderer({ bytes, mode, toolbarVisible = true, filename, author, onChange, onSave, onReady, onError }: DocxRendererProps) {
+/**
+ * Reports a file the editor refused to open, whenever it decides: the refusal
+ * of a large file can come after `onReady`.
+ */
+function OpenFailureReporter({ onRefused }: { onRefused: () => void }) {
+    const { failure } = useOpenFailure();
+    useEffect(() => { if (failure) onRefused(); }, [failure, onRefused]);
+    return null;
+}
+
+export default function DocxRenderer({ bytes, mode, toolbarVisible = true, readOnly = false, filename, author, onChange, onRevisionsResolved, onSave, onReady, onError, onRefused }: DocxRendererProps) {
     const auth = useOptionalAuth();
     const profile = useOptionalUserProfile();
     const reviewAuthor = author?.trim() || profile?.profile?.displayName?.trim()
@@ -53,6 +64,33 @@ export default function DocxRenderer({ bytes, mode, toolbarVisible = true, filen
     const unsubscribe = useRef<(() => void) | undefined>(undefined);
     const document = useMemo(() => new Uint8Array(bytes), [bytes]);
     useEffect(() => () => unsubscribe.current?.(), []);
+    // A viewer with its toolbar hidden is locked against the reader typing by
+    // accident. It still takes what they do on purpose (deciding a tracked
+    // change) and an assistant edit: the lock is lifted for that long only.
+    const liftable = !readOnly && mode !== "view";
+    const [lifts, setLifts] = useState(0);
+    const lock = useRef({ locked: false, liftable });
+    useEffect(() => { lock.current = { locked: !toolbarVisible || mode === "view", liftable }; });
+    /** Runs `action` with the document editable. Null, and nothing run, when it may not be changed. */
+    const whileEditable = useCallback(async <T,>(editor: Editor, action: () => T | Promise<T>): Promise<T | null> => {
+        const { locked, liftable: allowed } = lock.current;
+        if (!allowed) return null;
+        if (locked) {
+            setLifts((count) => count + 1);
+            // The mode prop reaches the editor on the next commit.
+            for (let frame = 0; frame < 30 && editor.snapshot().editingMode === "viewing"; frame++) {
+                await new Promise((resolve) => setTimeout(resolve, 16));
+            }
+        }
+        try {
+            if (editor.snapshot().editingMode === "viewing") return null;
+            return await action();
+        } finally {
+            if (locked) setLifts((count) => count - 1);
+        }
+    }, []);
+    const unlock = useCallback(<T,>(action: () => T) =>
+        (reviewEditor ? whileEditable(reviewEditor, action) : Promise.resolve(null)), [reviewEditor, whileEditable]);
     return (
         <div ref={host} className={`${styles.host} relative flex h-full min-h-0 flex-col`} data-docx-renderer="eigenpal"
             data-toolbar-visible={toolbarVisible}
@@ -73,7 +111,7 @@ export default function DocxRenderer({ bytes, mode, toolbarVisible = true, filen
                 document={document}
                 i18n={editorLabels}
                 fonts={fonts}
-                mode={toolbarVisible ? mode : "view"}
+                mode={toolbarVisible ? mode : lifts > 0 && liftable ? mode : "view"}
                 modules={docxModules}
                 author={reviewAuthor}
                 chrome
@@ -83,6 +121,8 @@ export default function DocxRenderer({ bytes, mode, toolbarVisible = true, filen
                 menu={false}
                 navigation={{ toggle: false, open: navigationOpen, onOpenChange: setNavigationOpen }}
                 rulers={false}
+                // Mike shows its own warning (see DocxView), not the packaged dialog.
+                openFailure={false}
                 contextMenu
                 className="min-h-0 flex-1 overflow-auto"
                 zoomMode={{ type: "fit", fit: "pageWidth", minZoom: 0.1, maxZoom: 1 }}
@@ -107,8 +147,10 @@ export default function DocxRenderer({ bytes, mode, toolbarVisible = true, filen
                     const scroll = host.current?.querySelector<HTMLElement>(".docx-editor__scroll-container");
                     if (content && scroll) onReady({
                         content, scroll, exportDocx: () => editor.save(),
-                        activateRevision: ({ ins, del }) => {
-                            const ids = [ins, del].filter((id): id is string => id != null);
+                        replayEdit: async (replay, revisionIds) =>
+                            (await whileEditable(editor, () => replayDocEdit(editor, replay, revisionIds))) ?? false,
+                        activateRevision: ({ ins, del, all }) => {
+                            const ids = [...new Set([ins, del, ...(all ?? [])])].filter((id): id is string => id != null);
                             // The review model includes unpainted pages. Text search
                             // can land on identical wording earlier in the document.
                             const revisions = editor.getReviewItems({ placement: false }).filter((item): item is ReviewRevisionPlacement =>
@@ -186,7 +228,9 @@ export default function DocxRenderer({ bytes, mode, toolbarVisible = true, filen
                     else onError();
                 }}
             >
-                <DocxReviewPanel editor={reviewEditor} author={reviewAuthor} toolbar={toolbar} surface={reviewSurface} rail={reviewRail} />
+                <OpenFailureReporter onRefused={onRefused} />
+                <DocxReviewPanel editor={reviewEditor} author={reviewAuthor} toolbar={toolbar} surface={reviewSurface} rail={reviewRail}
+                    unlock={liftable ? unlock : undefined} onRevisionsResolved={onRevisionsResolved} />
             </DocxEditor>
             {toolbar && <DocxNavigationMenu toolbar={toolbar} open={navigationOpen}
                 onToggle={() => setNavigationOpen((open) => !open)} />}

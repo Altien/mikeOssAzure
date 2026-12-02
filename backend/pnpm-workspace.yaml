@@ -7,3 +7,5 @@ overrides:
   'body-parser@2.3.0': 2.4.0
   'zod@4.6.5': 4.6.7
   'glob@11.0.3': 11.1.0
+  # GHSA-ghv9-86vm-4v8m (upstream 6cd38f6d): hold cross-spawn at the patched line.
+  cross-spawn: ^7.1.2

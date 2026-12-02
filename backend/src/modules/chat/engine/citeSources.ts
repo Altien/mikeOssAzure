@@ -32,18 +32,17 @@ import {
  */
 export const CITE_SOURCES_TOOL_NAME = "cite_sources";
 
-const MAX_QUOTES_PER_CITATION = 3;
 /** How much of a quote the tool result repeats back when it flags it. */
 const MAX_ECHOED_QUOTE_CHARS = 160;
 
 const TOOL_DESCRIPTION =
-  "Record the passages your answer will cite. Call it after your research and BEFORE you write the answer, with one entry per [N] marker the answer will contain, then write the answer placing those markers. Each quote is checked against its source and the result lists any that were not found, so you can correct them first. To drop a claim, pass its refs in drop_refs, with citations: [] if dropping only. Calling it again adds entries; an entry whose ref was already recorded replaces it. Skip this call if there is nothing to record or withdraw.";
+  "Record the passages your answer will cite. Call it after your research and BEFORE you write the answer, with one entry per [N] marker the answer will contain and one quote per entry, then write the answer placing those markers. Each quote is checked against its source and the result lists any that were not found, so you can correct them first. To drop a claim, pass its refs in drop_refs, with citations: [] if dropping only. Calling it again adds entries; an entry whose ref was already recorded replaces it. Skip this call if there is nothing to record or withdraw.";
 
 const REF_PROPERTY = {
   type: "integer",
   minimum: 1,
   description:
-    "The marker number: the entry with ref 2 backs every [2] in the answer. Refs run 1 through N with no gaps.",
+    "The marker number: the entry with ref 2 backs every [2] in the answer. Every quote has its own ref. Refs run 1 through N with no gaps.",
 };
 
 function citeSourcesTool(
@@ -94,44 +93,31 @@ export const CITE_DOCUMENTS_TOOL = citeSourcesTool(
       description:
         "For a CourtListener case: its cluster id. Leave out doc_id and page.",
     },
-    quotes: {
-      type: "array",
-      minItems: 1,
-      maxItems: MAX_QUOTES_PER_CITATION,
+    quote: {
+      type: "string",
       description:
-        "The passages that support the claim: one by default, at most three.",
-      items: {
-        type: "object",
-        properties: {
-          quote: {
-            type: "string",
-            description:
-              "Exact verbatim text from the source, ideally 25 words or fewer. For a spreadsheet, the plain cell value.",
-          },
-          page: {
-            type: "string",
-            description:
-              'The sequential [Page N] marker number, such as "3", or "41-42" for one quote crossing a page break (mark the break with [[PAGE_BREAK]]). Omit for unpaginated files, spreadsheets and cases.',
-          },
-          sheet: {
-            type: "string",
-            description: "Spreadsheets only: the sheet name.",
-          },
-          cell: {
-            type: "string",
-            description:
-              'Spreadsheets only: the A1 address or range quoted, such as "B7" or "B7:C9"; for a merged cell, the full range from its tag.',
-          },
-          opinion_id: {
-            type: "integer",
-            description: "Cases only: the opinion the quote is from.",
-          },
-        },
-        required: ["quote"],
-      },
+        "The one passage this marker cites: continuous, exact verbatim text from the source, ideally 25 words or fewer. For a spreadsheet, the plain cell value. Give each further passage its own entry and ref.",
+    },
+    page: {
+      type: "string",
+      description:
+        'The sequential [Page N] marker number, such as "3", or "41-42" for one quote crossing a page break (mark the break with [[PAGE_BREAK]]). Omit for unpaginated files, spreadsheets and cases.',
+    },
+    sheet: {
+      type: "string",
+      description: "Spreadsheets only: the sheet name.",
+    },
+    cell: {
+      type: "string",
+      description:
+        'Spreadsheets only: the A1 address or range quoted, such as "B7" or "B7:C9"; for a merged cell, the full range from its tag.',
+    },
+    opinion_id: {
+      type: "integer",
+      description: "Cases only: the opinion the quote is from.",
     },
   },
-  ["quotes"],
+  ["quote"],
 );
 
 export const CITE_TABLE_CELLS_TOOL = citeSourcesTool(
@@ -245,14 +231,14 @@ function unknownSource(
 export function documentCitations(deps: DocumentCitationDeps): CitationKind {
   return {
     tool: CITE_DOCUMENTS_TOOL,
-    entryShape: "ref, doc_id or cluster_id, and quotes",
+    entryShape: "ref, doc_id or cluster_id, and quote",
     build(raw) {
       const parsed = normalizeCitation(raw);
       if (!parsed) {
         return {
           ref: entryRef(raw),
           error:
-            "Each entry needs a positive integer ref, a doc_id or a cluster_id, and at least one quote.",
+            "Each entry needs a positive integer ref, a doc_id or a cluster_id, and one quote. Give every further quote its own entry and ref, and its own marker in the answer.",
         };
       }
       const unknown = unknownSource(parsed, deps);
@@ -268,7 +254,7 @@ export function documentCitations(deps: DocumentCitationDeps): CitationKind {
         : {
             ref: parsed.ref,
             error:
-              "The quotes do not occur verbatim in that source. Copy them exactly from the text you read.",
+              "The quote does not occur verbatim in that source. Copy it exactly from the text you read.",
           };
     },
     async verify(built) {
@@ -279,13 +265,8 @@ export function documentCitations(deps: DocumentCitationDeps): CitationKind {
       )) as RecordedCitation[];
       const notFound: NotFound[] = [];
       for (const citation of citations) {
-        for (const row of (citation.quotes ?? []) as {
-          quote?: unknown;
-          verification?: { verified?: unknown };
-        }[]) {
-          if (row.verification?.verified === false && typeof row.quote === "string") {
-            notFound.push({ ref: citation.ref, quote: echo(row.quote) });
-          }
+        if (citation.verified === false && typeof citation.quote === "string") {
+          notFound.push({ ref: citation.ref, quote: echo(citation.quote) });
         }
       }
       return { citations, notFound };
@@ -469,6 +450,14 @@ export function createCitationRecorder(kind: CitationKind) {
         continue;
       }
       const { ref } = result.citation;
+      // A ref sent twice in one call would silently lose one of its quotes.
+      if (built.has(ref)) {
+        rejected.push({
+          ref,
+          error: `Ref ${ref} is already used by another entry in this call. Give every quote its own ref.`,
+        });
+        continue;
+      }
       if (!refsAfterCall.has(ref) && refsAfterCall.size >= MAX_CITATIONS) {
         rejected.push({
           ref,
@@ -537,3 +526,59 @@ export function createCitationRecorder(kind: CitationKind) {
 }
 
 export type CitationRecorder = ReturnType<typeof createCitationRecorder>;
+
+/**
+ * The answer's citation markers, [1] or [1, 2]: the same pattern the web app
+ * turns into citation links (preprocessCitations in
+ * frontend/src/app/components/assistant/message/citationUtils.ts).
+ */
+const CITATION_MARKER = /\[(\d+(?:,\s*\d+)*)\]/g;
+
+/**
+ * The refs the answer's markers use that no recorded citation backs, in
+ * ascending order. A number past the citation cap ([2024]) is not a ref.
+ */
+export function unrecordedMarkerRefs(
+  answer: string,
+  recorded: Iterable<number>,
+): number[] {
+  const known = new Set(recorded);
+  const missing = new Set<number>();
+  for (const [, refs] of answer.matchAll(CITATION_MARKER)) {
+    for (const ref of refs.split(",").map(Number)) {
+      if (ref >= 1 && ref <= MAX_CITATIONS && !known.has(ref)) missing.add(ref);
+    }
+  }
+  return [...missing].sort((a, b) => a - b);
+}
+
+/**
+ * What the model is told when its finished answer has unrecorded markers.
+ * A notice, not an order: a bracketed number can be part of a quote, a
+ * paragraph reference or a footnote rather than a citation marker.
+ */
+export function unrecordedMarkersNotice(refs: number[]): string {
+  const markers = refs.map((ref) => `[${ref}]`).join(", ");
+  const one = refs.length === 1;
+  return `Note: your answer contains ${markers}, which ${one ? "looks like a citation marker" : "look like citation markers"}, but no citation was recorded for ${one ? "it" : "them"}. If ${one ? "it is a citation" : "any of them are citations"}, record ${one ? "it" : "those"} with ${CITE_SOURCES_TOOL_NAME} under the same ref, quoting the passage that supports the claim. If ${one ? "it is" : "they are"} part of the text for another reason, such as a quote, a paragraph reference or a footnote, no action is needed. Your answer has already been sent, so do not write anything further.`;
+}
+
+/**
+ * A cite_sources input limited to adding `refs`. After the answer has been
+ * sent, a late call may only record what it left out: dropping or replacing
+ * a citation would change one the user has already seen.
+ */
+export function onlyAddingRefs(
+  input: unknown,
+  refs: ReadonlySet<number>,
+): { citations: unknown[] } {
+  const entries = (input as { citations?: unknown } | null)?.citations;
+  return {
+    citations: Array.isArray(entries)
+      ? entries.filter((entry) => {
+          const ref = (entry as { ref?: unknown } | null)?.ref;
+          return typeof ref === "number" && refs.has(ref);
+        })
+      : [],
+  };
+}

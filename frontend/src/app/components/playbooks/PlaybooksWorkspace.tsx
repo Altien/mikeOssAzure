@@ -5,8 +5,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryParamTab } from "@/app/hooks/useQueryParamTab";
 import {
   AlertCircle,
+  BookOpen,
   Check,
-  ClipboardCheck,
   Loader2,
   MessageSquare,
   MoreHorizontal,
@@ -59,6 +59,7 @@ import { HeaderButtonUI, Dropdown, DropdownContent, DropdownItem, DropdownTrigge
 import { ConfirmPopup } from "@/app/components/popups/ConfirmPopup";
 import { reportFault, notifyError } from "@/app/lib/userFacingError";
 import { PageHeader } from "@/app/components/shared/PageHeader";
+import { PageSheet } from "@/app/components/shared/PageSheet";
 import { Modal } from "@/app/components/modals/Modal";
 import { ModalFieldLabel } from "@/app/components/modals/ModalFieldLabel";
 import { ModalSelect } from "@/app/components/modals/ModalSelect";
@@ -1034,7 +1035,7 @@ function PlaybooksWorkspace() {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+    <PageSheet>
       <PageHeader
         shrink
         breadcrumbs={
@@ -1160,7 +1161,7 @@ function PlaybooksWorkspace() {
                           </DropdownTrigger>
                           <DropdownContent align="end" className="w-52">
                             <DropdownItem onSelect={startNewRun}>
-                              <ClipboardCheck
+                              <BookOpen
                                 aria-hidden="true"
                                 className="h-4 w-4"
                               />
@@ -1649,7 +1650,7 @@ function PlaybooksWorkspace() {
           </div>
         )}
       </Modal>
-    </div>
+    </PageSheet>
   );
 }
 

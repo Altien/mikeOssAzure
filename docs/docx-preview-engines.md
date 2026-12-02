@@ -17,25 +17,33 @@ choice when switching tabs or annotations. While Edit is active, EigenPal's
 native mode picker offers Viewing, Editing, and Suggesting modes.
 The assistant side panel and IDE viewer share a compact file title row with
 12px regular text, a 14px icon, Download, and plain-text autosave status. Both
-surfaces share `DocumentContent`: the title row, citation quotes, edit cards,
-loading and error states, and the file-type viewer. Both retain each tab's
-citation/edit context until dismissed and support case-law sources and
-spreadsheet cell citations. Title actions collapse to icons below 600px.
-Citation quotes and proposed-edit cards float at the bottom of the canvas above
-the zoom/page controls, up to 64rem wide, with bounded height and their own scrolling. The shared annotation
-layer measures the card and keeps selected passages/changes in the unobscured
-area, adds scroll room after the final page, and stops automatic repositioning
-when the reader scrolls or interacts with the document. DOCX uses EigenPal's
-native selection geometry; PDF/case highlights and spreadsheet cell focus use
-the same available canvas space. Off-screen tracked edits are revealed through
-the editor's review model by OOXML revision ID, so repeated wording on earlier
-pages cannot redirect navigation to an unrelated passage.
+surfaces share `DocumentContent`: the title row, loading and error states, and
+the file-type viewer. Both retain each tab's citation/edit highlight and support
+case-law sources and spreadsheet cell citations. Title actions collapse to
+icons below 600px.
+Citations and proposed edits are read in the chat; the panel highlights the
+cited passage or change and scrolls to it, again each time it is opened from the
+chat. A bubble above the highlight (`HighlightBubble`, also used by the tabular
+review) steps to the previous or next citation, or pending change, of the same
+answer, in any document, and clears the highlight; on a change it also accepts
+or rejects it, then moves to the next pending one. It is drawn over the canvas
+and follows the painted marks by frame, hides while they are scrolled away, and
+docks at the bottom when a quote has no mark. A change is found by every
+revision id it carries (`docxEditElements`), since the first can sit on a
+paragraph mark or a formatting change rather than on its words. Accepting saves
+the reader's own edits first and reloads the file after. Pressing an active citation in the chat
+also clears its highlight.
+DOCX uses EigenPal's native selection geometry; PDFs and legal
+sources mark the quote, and spreadsheets focus the cell. Off-screen tracked
+edits are revealed through the editor's review model by OOXML revision ID, so
+repeated wording on earlier pages cannot redirect navigation to an unrelated
+passage.
 
 Each document has one tab. The flat version-and-chevron control in its title
 row opens a version menu when multiple non-deleted versions exist; a single
 version stays a plain label. Choosing an entry replaces that tab's preview without
 changing the server's active version. Switching versions clears the previous
-version's citation/edit section. The control waits for pending DOCX autosaves
+version's citation/edit highlight. The control waits for pending DOCX autosaves
 before allowing a switch. The shared tab bar supports inline rename, context
 actions, keyboard navigation and reordering. DOCX retains its native formatting toolbar.
 The document side-panel canvas has no title bar. Tabs have a transparent strip and inactive tabs, with
@@ -89,7 +97,9 @@ warning. Existing Mike edit cards still resolve through the backend.
 ## Version and behavior
 
 `@docx-editor.dev/react`, `@docx-editor.dev/core`, and
-`@docx-editor.dev/fonts` are pinned to **2.21.1**. The editor uses packaged,
+`@docx-editor.dev/fonts` are pinned to **2.37.0**, and the backend pins
+`@docx-editor.dev/core` to the same exact release (see "Assistant edits"
+below; a backend test fails if the two drift apart). The editor uses packaged,
 metric-compatible fonts and fits the page width to the panel. Rendering happens
 in the browser; the existing authenticated document fetch and shared byte cache
 supply the file. The editor is loaded lazily. Failed font loads show a dismissible warning while
@@ -167,6 +177,128 @@ EigenPal owns the revision highlight, scrolling, and repainting. If the insertio
 and deletion belong to separate review items, a native text selection spans both
 parts, including the unchanged text between them. Dismissing Mike's edit card
 clears its highlight while preserving a subsequent user selection or activation.
+
+## Assistant edits
+
+The assistant's `edit_document` tool and playbook reviews write to a stored
+`.docx` through `backend/src/lib/docxEditEngine.ts`, which runs the editor's
+own engine headlessly (`createServerAutomationHost` from the Apache-2.0
+`@docx-editor.dev/core/automation`; no commercial package). One call can mix
+four kinds of edit, each recorded as an ordinary Word revision under the
+signed-in user's name:
+
+| Kind | Tool list | What the file gets |
+| --- | --- | --- |
+| Substitution | `edits` | `w:del` / `w:ins` around the changed characters. |
+| New paragraph | `insert_paragraphs` | A tracked paragraph beside its anchor, with the anchor's formatting and list level, or those of the paragraph named in `format_like`. Paragraphs inserted one after another, such as a heading and its body text, are one insertion. |
+| Removed paragraph | `delete_paragraphs` | The paragraph's words and its mark as tracked deletions. Consecutive paragraphs are one deletion. |
+| Font change | `format_text` | `w:rPrChange` for family, size, bold, italic and underline. |
+
+Because a new paragraph joins its anchor's list and a removed one loses its
+mark, automatic numbering follows in Word and in the editor: a clause placed
+after clause 1 is clause 2 and the rest move down. A deleted clause keeps its
+number while the deletion is pending, as in Word's All Markup view, and the
+numbers close up when it is accepted. Numbers typed as text are not automatic
+and still have to be edited as text.
+
+A new paragraph is a copy of the one it is created beside. That is right for
+a clause among clauses and wrong for body text under a new heading, so
+`format_like` names another paragraph to match: its style, spacing, indents,
+list membership and font are written onto the new one. Such a paragraph is
+created before the paragraph that follows it, where it carries its own mark
+and the restyling is part of its insertion instead of further revisions.
+Entries bound for the same place appear in the order the model wrote them. A
+face or size the model paragraph only inherits cannot be read back, so the
+copy keeps its own there.
+
+Edits are still located in the text `read_document` returns (the accepted view
+`readDocxParagraphTexts` builds), so what the model quotes is what is matched.
+`alignViewToModel` then translates that position to the engine's offsets, which
+also count tabs, line breaks, hyperlink text, pending deletions and one
+placeholder per field. Link text and pending deletions are whole stretches of
+words the view omits, so the engine is asked where they are and they are left
+out of the comparison: ordinary text that repeats a link's words is edited
+where it stands, not in the link. An `anchor` or `format_like` only has to
+match one paragraph, however often it occurs inside it.
+
+The engine keeps separate decisions separate, which has two visible effects:
+
+- An edit that touches a pending tracked change, in the same paragraph or at
+  the start of the next one, is refused with a message for the model to pass
+  on. A substitution over a pending insertion or deletion first accepts it,
+  as the XML rewriter always did.
+- Two edits in one call may not touch each other; the second is reported back
+  so the model can combine them.
+
+A package the engine will not open, or whose paragraphs do not line up with
+the accepted view, falls back to the XML rewriter in
+`backend/src/lib/docxTrackedChanges.ts`, which supports substitutions only.
+`resolveDocxRevisions` accepts or rejects a card's change as a whole decision
+(a paragraph's words and mark, or both halves of a substitution) and falls
+back the same way.
+
+### Undo in an open editor
+
+Every write the engine makes is logged as a step addressed by paragraph
+position and engine offset (`DocEditReplay` in `@mike/contracts`). The
+`doc_edited` stream event carries those steps, with the SHA-256 of the bytes
+they were made against and of the result; they are never stored with the
+message. `assistantTurnStream` offers them to any open editor of that document
+(`frontend/src/app/lib/docxLiveEdit.ts`), and `DocxView` takes the offer when
+all of these hold:
+
+- the viewer may save (`canEdit`, not a standalone preview) and is ready;
+- nothing of the reader's is unsaved, saving or in conflict;
+- the bytes it opened or last saved hash to the edit's base.
+
+`replayDocEdit` then runs the steps against the live session through
+`createBrowserAutomationHost`, as one history group, and checks the result:
+the body must read exactly as the server's does and every revision id the
+chat's cards name must exist. The edit is then one more entry in the reader's
+undo history, so **Ctrl/Cmd+Z** takes the whole call back and the change
+autosaves like any other. The view adopts the new version as its save target
+without remounting, and announces it (`onDocEditAdopted`) so the assistant
+panel and the project page move that document's tab to the new version: the
+title row shows it, and a later refresh reads the file the editor matches
+instead of the one it was opened on. A tab that is later pointed back at the
+version the editor was opened on gets a fresh editor over that version's file.
+
+If any check fails the edit is undone and the viewer behaves as before: it
+shows the server's file when its tab moves to the new version, with a fresh
+undo history. A viewer with Edit off takes the replay too (its read-only mode
+is lifted for the length of the replay), so the history is there when Edit is
+turned on. Accepting or rejecting from a chat card or the highlight bubble
+still rewrites the file on the server and reloads it; right-click
+accept/reject in the document stays in the editor's history.
+
+That right-click menu (`DocxReviewActions`) decides a change in a viewer with
+Edit off as well: the lock is the reader's guard against typing by accident,
+so the renderer lifts it for the one action (`whileEditable`), as it does for a
+replay. A reader who may not edit (`readOnly`) gets no such lift. `DocxView`
+saves the decision at once and then announces the revision ids it removed
+(`onDocRevisionsResolved`); `EditCardsSection` resolves any pending card that
+carries one of them. Only a change to the body is announced by id: an id is
+unique within its part alone, and a header's could name a body card's change.
+The stored file no longer holds the change by then, so
+the server only records the card's status and the editor, which already
+matches that file, is not reloaded. Undoing the decision afterwards brings the
+change back in the document but does not reopen its card.
+
+### List numbers
+
+EigenPal marks the words and paragraph mark of an added or removed list
+paragraph but paints every list number plain. `EigenpalDocxRenderer.module.css`
+draws the number of a paragraph whose words are all a pending insertion as an
+insertion (an empty paragraph whose mark is one counts), and strikes the number
+of one whose words and mark are a pending deletion, in the reviewer's colour.
+As in Word's All Markup view, a clause being deleted is still a paragraph of
+its list: the numbers after it close up when the deletion is accepted, not
+before.
+
+`packages/contracts/fixtures/doc-edit-replay.json` records one edit. The
+backend engine test asserts it still logs exactly those steps, and the web
+replay test runs them against the real engine, so a change to either side
+that would break replay fails a test.
 
 ## Try the editor without backend services
 

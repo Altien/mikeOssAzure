@@ -4,7 +4,10 @@ import {
   CITE_DOCUMENTS_TOOL,
   createCitationRecorder,
   documentCitations,
+  unrecordedMarkersNotice,
+  onlyAddingRefs,
   tabularCitations,
+  unrecordedMarkerRefs,
 } from "../citeSources";
 import { loadToolInputChecker } from "../../../../lib/llm/toolInputValidation";
 import { citationReminder } from "../tools/documentOps";
@@ -41,7 +44,8 @@ function setup() {
 const entry = (ref: number, quote: string, extra: Record<string, unknown> = {}) => ({
   ref,
   doc_id: "doc-0",
-  quotes: [{ page: "2", quote }],
+  page: "2",
+  quote,
   ...extra,
 });
 
@@ -52,7 +56,7 @@ describe("cite_sources", () => {
       await rec.record({
         citations: [
           entry(2, "Either party may terminate on 30 days' written notice"),
-          { ...entry(1, "The Tenant shall pay rent monthly in advance"), quotes: [{ page: 1, quote: "The Tenant shall pay rent monthly in advance" }] },
+          entry(1, "The Tenant shall pay rent monthly in advance", { page: 1 }),
         ],
       }),
     );
@@ -111,8 +115,8 @@ describe("cite_sources", () => {
       await rec.record({
         citations: [
           entry(1, "Either party may terminate on 30 days' written notice", { doc_id: "Lease.pdf" }),
-          { ref: 2, doc_id: "doc-9", quotes: [{ quote: "anything" }] },
-          { doc_id: "doc-0", quotes: [{ quote: "no ref" }] },
+          { ref: 2, doc_id: "doc-9", quote: "anything" },
+          { doc_id: "doc-0", quote: "no ref" },
         ],
       }),
     );
@@ -128,6 +132,48 @@ describe("cite_sources", () => {
     expect(events).toEqual([
       { type: "citations_recorded", refs: [], sources: [], quotes_not_found: 0, rejected: 3 },
     ]);
+  });
+
+  it("rejects an entry listing quotes and says to give each its own ref", async () => {
+    const { rec } = setup();
+    const quotes = [
+      { page: 1, quote: "The Tenant shall pay rent monthly in advance" },
+      { page: 2, quote: "Either party may terminate on 30 days' written notice" },
+    ];
+    const first = JSON.parse(await rec.record({ citations: [{ ref: 1, doc_id: "doc-0", quotes }] }));
+    expect(first.recorded_refs).toEqual([]);
+    expect(first.rejected).toEqual([
+      { ref: 1, error: expect.stringContaining("Give every further quote its own entry and ref") },
+    ]);
+
+    const second = JSON.parse(
+      await rec.record({
+        citations: quotes.map((quote, i) => ({ ref: i + 1, doc_id: "doc-0", ...quote })),
+      }),
+    );
+    expect(second.recorded_refs).toEqual([1, 2]);
+    expect(rec.citations()).toMatchObject(
+      quotes.map(({ quote }) => ({ quote, document: { quote: { quote } } })),
+    );
+  });
+
+  it("rejects a ref sent twice in one call instead of losing one of its quotes", async () => {
+    const { rec } = setup();
+    const result = JSON.parse(
+      await rec.record({
+        citations: [
+          entry(1, "The Tenant shall pay rent monthly in advance", { page: 1 }),
+          entry(1, "Either party may terminate on 30 days' written notice"),
+        ],
+      }),
+    );
+    expect(result.recorded_refs).toEqual([1]);
+    expect(result.rejected).toEqual([
+      { ref: 1, error: expect.stringContaining("already used by another entry") },
+    ]);
+    expect(rec.citations()[0]).toMatchObject({
+      quote: "The Tenant shall pay rent monthly in advance",
+    });
   });
 
   it("accepts the PDF read reminder example under enforced tool validation", async () => {
@@ -171,7 +217,7 @@ describe("cite_sources", () => {
       doc_id: "doc-2", document: { document_id: "other", version_id: "third" },
     });
 
-    const replacement = await recorder.record({ citations: [rows[0], { ...rows[3], ref: 1 }] });
+    const replacement = await recorder.record({ citations: [{ ...rows[3], ref: 1 }] });
     expect(replacement.event.sources).toHaveLength(1);
     expect(recorder.citations()[0].document_id).toBe("other");
   });
@@ -334,5 +380,51 @@ describe("cite_sources in a tabular review", () => {
       { ref: 3, error: "COL:1 ROW:1 is empty." },
       { ref: 4, error: expect.stringContaining("col_index and row_index") },
     ]);
+  });
+});
+
+describe("unrecordedMarkerRefs", () => {
+  it("lists each marker ref without a recorded citation once, in order", () => {
+    expect(
+      unrecordedMarkerRefs("A [3]. B [1, 2]. C [3] and [2,4].", [1]),
+    ).toEqual([2, 3, 4]);
+  });
+
+  it("finds nothing when every marker is recorded, or there are none", () => {
+    expect(unrecordedMarkerRefs("A [1]. B [2].", [1, 2])).toEqual([]);
+    expect(unrecordedMarkerRefs("No markers here.", [])).toEqual([]);
+  });
+
+  it("does not read a number past the citation cap, or a non-number, as a ref", () => {
+    expect(unrecordedMarkerRefs("Decided in [2024]; see [0] and [a].", [])).toEqual([]);
+  });
+});
+
+describe("unrecordedMarkersNotice", () => {
+  it("names the markers and leaves it to the model whether they are citations", () => {
+    const one = unrecordedMarkersNotice([2]);
+    expect(one).toContain("your answer contains [2], which looks like a citation marker, but no citation was recorded for it.");
+    expect(one).toContain("If it is a citation, record it with cite_sources under the same ref");
+    expect(one).toContain("such as a quote, a paragraph reference or a footnote, no action is needed");
+    expect(one).toContain("do not write anything further");
+    expect(unrecordedMarkersNotice([2, 3])).toContain(
+      "contains [2], [3], which look like citation markers, but no citation was recorded for them. If any of them are citations, record those",
+    );
+  });
+});
+
+describe("onlyAddingRefs", () => {
+  it("keeps the entries for the given refs and drops withdrawals", () => {
+    expect(
+      onlyAddingRefs(
+        { drop_refs: [1], citations: [{ ref: 1 }, { ref: 2 }, { ref: "2" }, null, { ref: 3 }] },
+        new Set([2, 3]),
+      ),
+    ).toEqual({ citations: [{ ref: 2 }, { ref: 3 }] });
+  });
+
+  it("leaves nothing to record from an input without entries", () => {
+    expect(onlyAddingRefs({ drop_refs: [1] }, new Set([2]))).toEqual({ citations: [] });
+    expect(onlyAddingRefs(null, new Set([2]))).toEqual({ citations: [] });
   });
 });

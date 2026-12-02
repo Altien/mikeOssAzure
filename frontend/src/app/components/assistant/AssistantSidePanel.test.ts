@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+    adoptAssistantSidePanelVersion,
     assistantSidePanelTabId,
     defaultAssistantSidePanelWidth,
     maxAssistantSidePanelWidth,
@@ -19,7 +20,6 @@ function documentTab(id = "document-1"): DocumentTab {
             title: "agreement.docx",
             type: "docx",
             metadata: [],
-            quotes: [],
             version_id: null,
             version_number: null,
         },
@@ -78,7 +78,6 @@ describe("mergeAssistantSidePanelTab", () => {
                 filename: "renamed-agreement.docx",
                 page: 2,
                 quote: "Relevant clause",
-                quotes: [{ page: 2, quote: "Relevant clause" }],
             },
         };
 
@@ -93,6 +92,33 @@ describe("mergeAssistantSidePanelTab", () => {
             warning: "Preserved warning",
             initialScrollTop: 240,
         });
+    });
+
+    it("scrolls to the same edit again each time it is opened", () => {
+        const edit: AssistantSidePanelTab = {
+            ...documentTab(),
+            kind: "edit",
+            edit: {
+                edit_id: "edit-1",
+                document_id: "document-1",
+                version_id: "version-1",
+                change_id: "change-1",
+                inserted_text: "sixty",
+                deleted_text: "thirty",
+                status: "pending",
+            },
+        };
+        // Dev: AssistantSidePanelTab also holds the Authority Trace tab
+        // (src/altien), which has no focus or refetch key, so the merged tabs
+        // are narrowed to the document-backed kinds here.
+        type DocumentBackedTab = Exclude<AssistantSidePanelTab, { kind: "authority_trace" }>;
+        const first = mergeAssistantSidePanelTab(documentTab(), edit) as DocumentBackedTab;
+        const second = mergeAssistantSidePanelTab(first, edit) as DocumentBackedTab;
+
+        expect(first.focusKey).toBe(1);
+        expect(second.focusKey).toBe(2);
+        // Opening a highlight must not put back the file it replaced.
+        expect((mergeAssistantSidePanelTab({ ...first, refetchKey: 3 }, edit) as DocumentBackedTab).refetchKey).toBe(3);
     });
 });
 
@@ -167,5 +193,32 @@ describe("side panel width", () => {
         // Never below the panel's own minimum, however narrow the page.
         expect(maxAssistantSidePanelWidth(900, 2)).toBe(300);
         expect(defaultAssistantSidePanelWidth(1100, 2)).toBe(300);
+    });
+});
+
+describe("adoptAssistantSidePanelVersion", () => {
+    const adoption = { documentId: "document-1", fromVersionId: "v1", versionId: "v2", versionNumber: 2 };
+    const at = (version: string | null, id = "document-1"): DocumentTab => ({
+        ...documentTab(id),
+        document: { ...documentTab(id).document, version_id: version, version_number: version ? 1 : null },
+        refetchKey: 4,
+    });
+
+    it("moves the tab that was showing the edited version, keeping the rest of it", () => {
+        // Dev: narrow past the dev-only AuthorityTraceTab member of the union.
+        const [moved] = adoptAssistantSidePanelVersion([at("v1")], adoption) as DocumentTab[];
+        expect(moved.document).toMatchObject({ version_id: "v2", version_number: 2 });
+        expect(moved.refetchKey).toBe(4);
+    });
+
+    it("moves a tab that was following the current version", () => {
+        const [moved] = adoptAssistantSidePanelVersion([at(null)], adoption) as DocumentTab[];
+        expect(moved.document.version_id).toBe("v2");
+    });
+
+    it("leaves other documents, other versions and an already moved tab alone", () => {
+        const tabs = [at("v1", "document-2"), at("v0"), at("v2")];
+        const result = adoptAssistantSidePanelVersion(tabs, adoption);
+        expect(result.map((tab, index) => tab === tabs[index])).toEqual([true, true, true]);
     });
 });

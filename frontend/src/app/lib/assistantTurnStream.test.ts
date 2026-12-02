@@ -3,6 +3,7 @@ import type { AssistantEvent, Message } from "@/app/components/shared/types";
 import type { ConnectorApprovalItem } from "@mike/contracts";
 import { streamChatTurn } from "./mikeApi";
 import { reportGatewayLimit } from "@/app/lib/errorReporting";
+import { offerDocEdit } from "@/app/lib/docxLiveEdit";
 import { beginAssistantTurn } from "./assistantTurns";
 import {
   consumeAssistantTurnStream,
@@ -13,6 +14,7 @@ import {
 
 vi.mock("./mikeApi", () => ({ streamChatTurn: vi.fn(), stopChatTurn: vi.fn() }));
 vi.mock("@/app/lib/errorReporting", () => ({ reportGatewayLimit: vi.fn() }));
+vi.mock("@/app/lib/docxLiveEdit", () => ({ offerDocEdit: vi.fn().mockResolvedValue(false) }));
 const streamChatTurnMock = vi.mocked(streamChatTurn);
 const reportGatewayLimitMock = vi.mocked(reportGatewayLimit);
 
@@ -89,6 +91,22 @@ describe("consumeAssistantTurnStream", () => {
     expect(turn.turn.assistant.events).toEqual([
       { type: "citations_recorded", refs: [], sources: [], quotes_not_found: 0, rejected: 0, isStreaming: true },
     ]);
+    turn.finish();
+  });
+
+  it("shows a citations step the answer ended without completing as stopped", async () => {
+    // The step opens when the model starts writing cite_sources; a call cut
+    // off before it was complete never reports a result.
+    const turn = begin();
+    await consumeAssistantTurnStream(sseResponse([
+      frame(1, { type: "citations_recorded_start" }),
+      frame(2, { type: "content_delta", text: "The answer ran out." }),
+      frame(3, { type: "citations", status: "final", citations: [] }),
+      "data: [DONE]\n\n",
+    ]), { turn, sink: createTurnEventSink(turn, []), cursor: createTurnCursor("chat-a") });
+    expect(turn.turn.assistant.events?.[0]).toEqual({
+      type: "citations_recorded", refs: [], sources: [], quotes_not_found: 0, rejected: 0, isStreaming: false, interrupted: true,
+    });
     turn.finish();
   });
 
@@ -410,7 +428,6 @@ const panelDocument = {
   title: "Roe v. Wade",
   type: "case",
   metadata: [],
-  quotes: [],
 };
 
 describe("stream identity frames", () => {
@@ -1550,6 +1567,72 @@ describe("document frames", () => {
       },
       thinking,
     ]);
+  });
+
+  it("offers an edit's replay steps to an open editor without keeping them on the event", async () => {
+    vi.mocked(offerDocEdit).mockClear();
+    const replay = {
+      base_sha256: "before",
+      result_sha256: "after",
+      author: "Reader",
+      text_digest: "digest",
+      steps: [{ op: "delete_paragraph", para: 3 }],
+    };
+    const annotations = [
+      { edit_id: "e1", w_ids: ["5", "6"] },
+      { edit_id: "e2" },
+      { edit_id: "e3", w_ids: ["7"] },
+    ];
+    const events = await eventsOf([
+      { type: "doc_edited_start", filename: "brief.docx" },
+      {
+        type: "doc_edited",
+        filename: "brief.docx",
+        document_id: "doc-1",
+        version_id: "ver-2",
+        version_number: 2,
+        download_url: "https://dl/2",
+        annotations,
+        replay,
+      },
+    ]);
+
+    expect(offerDocEdit).toHaveBeenCalledExactlyOnceWith({
+      documentId: "doc-1",
+      versionId: "ver-2",
+      versionNumber: 2,
+      replay,
+      revisionIds: ["5", "6", "7"],
+    });
+    // The steps describe one moment of the document; a stored or resumed
+    // message must not carry them.
+    expect(events?.[0]).not.toHaveProperty("replay");
+  });
+
+  it("offers nothing for an edit that came without replay steps or failed", async () => {
+    vi.mocked(offerDocEdit).mockClear();
+    await eventsOf([
+      { type: "doc_edited_start", filename: "brief.docx" },
+      {
+        type: "doc_edited",
+        filename: "brief.docx",
+        document_id: "doc-1",
+        version_id: "ver-2",
+        annotations: [],
+      },
+      { type: "doc_edited_start", filename: "other.docx" },
+      {
+        type: "doc_edited",
+        filename: "other.docx",
+        document_id: "doc-2",
+        version_id: "",
+        annotations: [],
+        error: "Could not locate the text.",
+        replay: { steps: "not a list" },
+      },
+    ]);
+
+    expect(offerDocEdit).not.toHaveBeenCalled();
   });
 
   it("empties out an edited document the server described with nothing", async () => {

@@ -16,7 +16,8 @@ import { documentCapabilities } from "../shared/documentCapabilities";
 import { BookOpenText } from "lucide-react";
 import { DocumentContent, type DocumentContentMode } from "@/app/components/shared/DocumentContent";
 import { DocumentTabBar } from "../shared/DocumentTabBar";
-import type { Citation, EditAnnotation, PanelDocument } from "../shared/types";
+import type { Citation, EditAnnotation, EditTarget, PanelDocument } from "../shared/types";
+import type { HighlightControls } from "../shared/highlightControls";
 import { cn } from "@/app/lib/utils";
 import { LIQUID_GLASS_FLOAT_CLASS } from "@/app/components/ui/liquid-surface";
 import { AuthorityTracePanel } from "@/altien/authorityTrace/AuthorityTracePanel";
@@ -28,16 +29,20 @@ import { reorderTabs, type TabDropPosition } from "@/app/lib/reorderTabs";
 //
 // Each tab represents ONE of:
 //   - a document view (no specific annotation),
-//   - a single citation quote,
-//   - a single tracked change.
+//   - a single citation, whose quote is highlighted,
+//   - a single tracked change, likewise highlighted.
 // Each document has one tab. Its shared title row selects the version;
-// citation pills and edit cards select the annotation within that tab.
+// the chat's citation pills and edit cards select what it highlights.
 
 type CommonTab = {
     id: string;
     document: PanelDocument;
     warning?: string | null;
     initialScrollTop?: number | null;
+    /** Changes each time the tab is opened again, to scroll to its highlight. */
+    focusKey?: number;
+    /** Changes when the stored file has, to load it again. */
+    refetchKey?: number;
 };
 
 export type DocumentTab = CommonTab & { kind: "document" };
@@ -45,12 +50,17 @@ export type DocumentTab = CommonTab & { kind: "document" };
 export type CitationTab = CommonTab & {
     kind: "citation";
     citation: Citation;
+    /** The citations of the same answer, and the chat that shows it. */
+    siblings?: Citation[];
+    paneId?: string;
 };
 
 export type EditTab = CommonTab & {
     kind: "edit";
     edit: EditAnnotation;
-    changeNumber?: number;
+    /** The tracked changes of the same answer, and the chat that shows it. */
+    siblings?: EditTarget[];
+    paneId?: string;
 };
 
 // Upstream divergence (OSS-6, §2.3 item 7): dev's Authority Trace tab
@@ -103,7 +113,45 @@ export function mergeAssistantSidePanelTab(
         id: existing.id,
         warning: existing.warning,
         initialScrollTop: existing.initialScrollTop,
+        focusKey: (existing.focusKey ?? 0) + 1,
+        refetchKey: existing.refetchKey,
     };
+}
+
+/**
+ * Move a document's tab to the version its open editor has just taken an
+ * assistant edit into. Only a tab that was showing the version the editor
+ * came from (or following the current one) moves; the editor is not reloaded.
+ */
+export function adoptAssistantSidePanelVersion(
+    tabs: AssistantSidePanelTab[],
+    adoption: {
+        documentId: string;
+        fromVersionId: string | null;
+        versionId: string;
+        versionNumber: number | null;
+    },
+): AssistantSidePanelTab[] {
+    return tabs.map((tab) => {
+        // Dev: the authority-trace tab (dev-only kind) has no document.
+        if (tab.kind === "authority_trace") return tab;
+        const shown = tab.document.version_id ?? null;
+        if (
+            tab.document.document_id !== adoption.documentId ||
+            shown === adoption.versionId ||
+            (shown !== null && shown !== adoption.fromVersionId)
+        ) {
+            return tab;
+        }
+        return {
+            ...tab,
+            document: {
+                ...tab.document,
+                version_id: adoption.versionId,
+                version_number: adoption.versionNumber ?? tab.document.version_number,
+            },
+        };
+    });
 }
 
 export function upsertAssistantSidePanelTab(
@@ -160,36 +208,9 @@ interface Props {
      * documentId. Used to signal "accept/reject in flight".
      */
     isEditorReloading?: (documentId: string) => boolean;
-    /**
-     * True while an accept/reject for this exact edit is in flight.
-     * Disables the panel's Accept/Reject buttons for only the edit
-     * currently being resolved — sibling edits stay clickable.
-     */
-    isEditReloading?: (editId: string) => boolean;
-    onEditResolveStart?: (args: {
-        editId: string;
-        documentId: string;
-        verb: "accept" | "reject";
-    }) => void;
-    onEditResolved?: (args: {
-        editId: string;
-        documentId: string;
-        status: "accepted" | "rejected";
-        versionId: string | null;
-
-    }) => void;
-    onEditError?: (args: {
-        editId: string;
-        documentId: string;
-        versionId: string | null;
-        message: string;
-    }) => void;
+    /** What the bubble above a tab's highlight does. */
+    highlightControls?: (tab: AssistantSidePanelTab) => HighlightControls | null;
     onWarningDismiss?: (tabId: string) => void;
-    /**
-     * Drops a tab back to a plain document view, dismissing the citation quote
-     * or tracked change shown above the viewer.
-     */
-    onCloseAnnotation?: (tabId: string) => void;
     onScrollChange?: (tabId: string, scrollTop: number) => void;
     /**
      * Offered when the panel has no tabs. Without it an empty panel renders
@@ -253,12 +274,8 @@ export function AssistantSidePanel({
     documentActions,
     onReorderTabs,
     isEditorReloading,
-    isEditReloading,
-    onEditResolveStart,
-    onEditResolved,
-    onEditError,
+    highlightControls,
     onWarningDismiss,
-    onCloseAnnotation,
     onScrollChange,
     onOpenDocuments,
     chatCount = 1,
@@ -437,18 +454,13 @@ export function AssistantSidePanel({
                             ? {
                                   kind: "citation",
                                   citation: tab.citation,
+                                  focusKey: tab.focusKey,
                               }
                             : tab.kind === "edit"
                               ? {
                                     kind: "edit",
                                     edit: tab.edit,
-                                    changeNumber: tab.changeNumber,
-                                    isEditReloading:
-                                        isEditReloading?.(tab.edit.edit_id) ??
-                                        false,
-                                    onResolveStart: onEditResolveStart,
-                                    onResolved: onEditResolved,
-                                    onError: onEditError,
+                                    focusKey: tab.focusKey,
                                 }
                               : { kind: "document" };
                     return (
@@ -475,6 +487,8 @@ export function AssistantSidePanel({
                                 }
                                 document={tab.document}
                                 mode={mode}
+                                controls={highlightControls?.(tab)}
+                                refetchKey={tab.refetchKey}
                                 isReloading={
                                     isEditorReloading?.(
                                         tab.document.document_id,
@@ -483,11 +497,6 @@ export function AssistantSidePanel({
                                 warning={tab.warning ?? null}
                                 onWarningDismiss={() =>
                                     onWarningDismiss?.(tab.id)
-                                }
-                                onCloseAnnotation={
-                                    tab.kind !== "document" && onCloseAnnotation
-                                        ? () => onCloseAnnotation(tab.id)
-                                        : undefined
                                 }
                                 initialScrollTop={tab.initialScrollTop ?? null}
                                 onScrollChange={(scrollTop) =>

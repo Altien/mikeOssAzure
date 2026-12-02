@@ -65,6 +65,20 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      # Next.js build cache (https://nextjs.org/docs/pages/guides/ci-build-caching).
+      # Placed before the installs so hashFiles never walks node_modules.
+      # Dev: keyed on frontend/pnpm-lock.yaml (upstream keys on
+      # package-lock.json, which dev does not carry) and pinned by SHA like
+      # the other actions here.
+      - name: Cache Next.js build
+        uses: actions/cache@2c8a9bd7457de244a408f35966fab2fb45fda9c8 # v6.0.0
+        with:
+          path: ${{ github.workspace }}/frontend/.next/cache
+          # Generate a new cache whenever packages or source files change.
+          key: ${{ runner.os }}-nextjs-ci-${{ hashFiles('frontend/pnpm-lock.yaml') }}-${{ hashFiles('**/*.js', '**/*.jsx', '**/*.ts', '**/*.tsx') }}
+          # If source files changed but packages didn't, rebuild from a prior cache.
+          restore-keys: |
+            ${{ runner.os }}-nextjs-ci-${{ hashFiles('frontend/pnpm-lock.yaml') }}-
       - run: corepack enable && corepack prepare pnpm@11.1.2 --activate
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:coverage

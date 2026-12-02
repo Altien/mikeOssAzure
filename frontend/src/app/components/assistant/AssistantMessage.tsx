@@ -10,6 +10,7 @@ import type {
     AssistantEvent,
     Citation,
     EditAnnotation,
+    EditTarget,
     PanelDocument,
 } from "../shared/types";
 import { ConnectorSkeuoIcon } from "@/app/components/shared/AppSidebarSkeuoIcons";
@@ -74,7 +75,8 @@ interface Props {
     errorMessage?: string;
     citations?: Citation[];
     activeCitation?: Citation | null;
-    onCitationClick?: (citation: Citation) => void;
+    /** `siblings` are all the citations of the answer, this one included. */
+    onCitationClick?: (citation: Citation, siblings: Citation[]) => void;
     onOpenCitationSource?: (citation: Citation) => void;
     onCaseClick?: (
         citation: Extract<AssistantEvent, { type: "case_citation" }>,
@@ -84,7 +86,8 @@ interface Props {
     onEditViewClick?: (
         ann: EditAnnotation,
         filename: string,
-        changeNumber?: number,
+        /** All the tracked changes of the answer, in the order of their cards. */
+        siblings: EditTarget[],
     ) => void;
     /**
      * Opens the editor panel for a document without auto-highlighting any
@@ -303,6 +306,17 @@ function AssistantMessageImpl({
             : undefined;
     };
     const eventsWithDelegated = withDelegationEvents(events ?? []);
+    const openCitation =
+        onCitationClick &&
+        ((citation: Citation) => onCitationClick(citation, citations));
+    const editTargets: EditTarget[] = eventsWithDelegated.flatMap((event) =>
+        event.type === "doc_edited"
+            ? event.annotations.map((edit) => ({
+                  edit,
+                  filename: event.filename,
+              }))
+            : [],
+    );
     // The list waits until the answer is finished: citations recorded
     // before the answer arrive first, and the list must not sit under prose
     // that is still being written.
@@ -530,8 +544,8 @@ function AssistantMessageImpl({
                                       versionNumber:
                                           event.version_number ?? null,
                                   })
-                            : !event.isStreaming && ann && onCitationClick
-                              ? () => onCitationClick(ann)
+                            : !event.isStreaming && ann && openCitation
+                              ? () => openCitation(ann)
                               : undefined
                     }
                     showConnector={showConnector}
@@ -1033,7 +1047,7 @@ function AssistantMessageImpl({
                                             caseCitations={caseCitations}
                                             caseDocuments={caseDocuments}
                                             activeCitation={activeCitation}
-                                            onCitationClick={onCitationClick}
+                                            onCitationClick={openCitation}
                                             onCaseClick={onCaseClick}
                                             divRef={
                                                 isLastContent
@@ -1136,7 +1150,7 @@ function AssistantMessageImpl({
                                                     onEditViewClick?.(
                                                         a,
                                                         e.filename,
-                                                        changeNumber,
+                                                        editTargets,
                                                     )
                                                 }
                                                 onResolveStart={
@@ -1234,6 +1248,7 @@ function AssistantMessageImpl({
                                                     onEditViewClick(
                                                         e.annotations[0],
                                                         e.filename,
+                                                        editTargets,
                                                     )
                                               : undefined
                                     }
@@ -1298,7 +1313,7 @@ function AssistantMessageImpl({
                     <CitationsBlock
                         citations={citations}
                         activeCitation={activeCitation}
-                        onCitationClick={onCitationClick}
+                        onCitationClick={openCitation}
                         onOpenSource={handleOpenCitationSource}
                         canOpenSource={canOpenCitationSource}
                     />

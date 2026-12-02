@@ -28,3 +28,5 @@ overrides:
   # Pinned to the versions upstream's npm lock chose (6a52e85e).
   'node-forge@1.4.0': 1.4.2
   'follow-redirects@1.16.1': 1.16.2
+  # GHSA-ghv9-86vm-4v8m (upstream 6cd38f6d): hold cross-spawn at the patched line.
+  cross-spawn: ^7.1.2

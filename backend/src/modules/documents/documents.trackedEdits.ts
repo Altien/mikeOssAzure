@@ -4,9 +4,9 @@
 // reviews both write through here, so version creation stays in this module.
 
 import crypto from "node:crypto";
-import type { EditAnnotation } from "@mike/contracts";
+import type { DocEditReplay, EditAnnotation } from "@mike/contracts";
 import { can, ensureDocAccess } from "../../lib/access";
-import { applyTrackedEdits, type EditInput } from "../../lib/docxTrackedChanges";
+import { applyDocxEdits, type DocxEdit } from "../../lib/docxEditEngine";
 import { contentSha256, loadActiveVersion } from "../../lib/documentVersions";
 import { deleteFileBestEffort, uploadFile } from "../../lib/storage";
 import { readVersionBytes } from "../../lib/demoCatalogue/versionContent";
@@ -45,7 +45,7 @@ export async function applyTrackedEditsToDocument(params: {
    * organization access count, which fails closed.
    */
   userEmail?: string | null;
-  edits: EditInput[];
+  edits: DocxEdit[];
   db: Db;
   /** A long-running review must not apply suggestions to a newer document. */
   expectedVersion?: { id: string; storagePath: string };
@@ -76,6 +76,11 @@ export async function applyTrackedEditsToDocument(params: {
       storage_path: string;
       annotations: EditAnnotation[];
       errors: { index: number; reason: string }[];
+      /**
+       * The same change as steps an open editor can run, or null when the
+       * edit could not be expressed that way.
+       */
+      replay: DocEditReplay | null;
     }
   | { ok: false; error: string }
 > {
@@ -147,7 +152,8 @@ export async function applyTrackedEditsToDocument(params: {
     bytes: editedBytes,
     changes,
     errors,
-  } = await applyTrackedEdits(current.bytes, edits, { author });
+    replay: steps,
+  } = await applyDocxEdits(current.bytes, edits, { author });
 
   if (changes.length === 0) {
     return {
@@ -157,6 +163,14 @@ export async function applyTrackedEditsToDocument(params: {
         "No edits could be applied. Refine context_before/context_after and retry.",
     };
   }
+
+  const replay: DocEditReplay | null = steps && {
+    base_sha256: contentSha256(current.bytes),
+    result_sha256: contentSha256(editedBytes),
+    author: steps.author,
+    text_digest: steps.textDigest,
+    steps: steps.steps,
+  };
 
   const ab = editedBytes.buffer.slice(
     editedBytes.byteOffset,
@@ -189,14 +203,20 @@ export async function applyTrackedEditsToDocument(params: {
     }
     const version = result.data;
     return { ok: true, version_id: version.id, version_number: version.version_number,
-      storage_path: stagedPath, errors,
+      storage_path: stagedPath, errors, replay,
       annotations: (version.edit_rows ?? []).map(row => {
         const source = changes.find(c => c.id === row.change_id);
         return { kind: "edit" as const, edit_id: row.id, document_id: documentId,
           version_id: version.id, version_number: version.version_number, change_id: row.change_id,
           del_w_id: source?.delId, ins_w_id: source?.insId, deleted_text: row.deleted_text ?? "",
           inserted_text: row.inserted_text ?? "", context_before: row.context_before ?? "",
-          context_after: row.context_after ?? "", reason: source?.reason, status: "pending" as const };
+          context_after: row.context_after ?? "", reason: source?.reason, status: "pending" as const,
+          // Dev (fenced review path): same op/w_ids/target_text/font fields as
+          // the ordinary path below (upstream 7b93e3ea), so cards resolve alike.
+          ...(source && source.op !== "replace" ? { op: source.op } : {}),
+          ...(source && source.wIds.length ? { w_ids: source.wIds } : {}),
+          ...(source?.targetText !== undefined ? { target_text: source.targetText } : {}),
+          ...(source?.font ? { font: source.font } : {}) };
       }),
     };
   }
@@ -325,6 +345,11 @@ export async function applyTrackedEditsToDocument(params: {
         context_after: r.context_after ?? "",
         reason: src?.reason,
         status: "pending",
+        // A substitution keeps the shape stored events have always had.
+        ...(src && src.op !== "replace" ? { op: src.op } : {}),
+        ...(src && src.wIds.length ? { w_ids: src.wIds } : {}),
+        ...(src?.targetText !== undefined ? { target_text: src.targetText } : {}),
+        ...(src?.font ? { font: src.font } : {}),
       };
     },
   );
@@ -338,5 +363,6 @@ export async function applyTrackedEditsToDocument(params: {
     storage_path: newPath,
     annotations,
     errors,
+    replay,
   };
 }
