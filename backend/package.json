@@ -19,6 +19,7 @@
     "test:canary": "vitest run --config vitest.canary.config.ts",
     "test:mutation": "stryker run",
     "chat:inspect": "tsx src/scripts/inspect-chat.ts",
+    "support:credential": "node dist/scripts/supportGrantCredential.js",
     "smoke:skills": "tsx src/scripts/skillsSmoke.ts",
     "check:matching": "tsx src/scripts/capabilityMatchCheck.ts",
     "prestart": "node scripts/check-node-version.cjs",

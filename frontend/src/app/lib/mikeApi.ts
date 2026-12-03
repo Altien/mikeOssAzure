@@ -4636,6 +4636,31 @@ export async function createSupportReport(payload: {
     });
 }
 
+export type SupportGrantDuration = "1h" | "24h" | "7d";
+export type SupportGrant = {
+    id: string;
+    chat_id: string;
+    status: "pending" | "active" | "declined" | "revoked" | "expired";
+    expires_at: string | null;
+};
+
+/** Share one conversation with Altien support: offer, then approve. See ShareWithSupportModal. */
+export async function shareChatWithSupport(
+    chatId: string,
+    duration: SupportGrantDuration,
+): Promise<SupportGrant> {
+    const offered = await apiRequest<SupportGrant>("support.share_offer", "/support-access/grants", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId }),
+    });
+    return apiRequest<SupportGrant>("support.share_approve", `/support-access/grants/${offered.id}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ duration }),
+    });
+}
+
 export async function listWorkflowAddons(): Promise<WorkflowAddon[]> {
     return apiRequest<WorkflowAddon[]>("workflows.import_addon", "/workflow-addons");
 }

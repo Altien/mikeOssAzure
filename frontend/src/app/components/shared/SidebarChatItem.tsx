@@ -10,6 +10,7 @@ import {
     Users,
     Loader2,
     LogOut,
+    LifeBuoy,
 } from "lucide-react";
 import {
     Dropdown,
@@ -26,6 +27,7 @@ import { userFacingApiError } from "@/app/lib/userFacingError";
 import type { Chat } from "@/app/components/shared/types";
 import { ChatSkeuoIcon } from "@/app/components/shared/AppSidebarSkeuoIcons";
 import { ChatAccessModal } from "@/app/components/assistant/ChatAccessModal";
+import { ShareWithSupportModal } from "@/app/components/assistant/ShareWithSupportModal";
 import { cn } from "@/app/lib/utils";
 import {
     LIQUID_GLASS_SELECTED_CLASS,
@@ -70,6 +72,9 @@ export function SidebarChatItem({
     const canShare = can(role, "access.manage");
     const canDelete = can(role, "container.delete");
     const canLeave = chat.can_leave === true && chat.project_id === null && role !== "owner";
+    // Only the person who started a conversation may share it with support.
+    const canShareWithSupport = chat.is_owner === true;
+    const [supportOpen, setSupportOpen] = useState(false);
     // One label for the row's tooltip and its accessible name, so the
     // "Shared" marker rendered beside the title is part of both.
     const chatTitle = chat.title ?? "Untitled chat";
@@ -196,7 +201,7 @@ export function SidebarChatItem({
                     </span>
                 )}
 
-                {(canShare || canRename || canDelete || canLeave || onOpenInSideChat) && <Dropdown open={menuOpen} onOpenChange={setMenuOpen}>
+                {(canShare || canRename || canDelete || canLeave || canShareWithSupport || onOpenInSideChat) && <Dropdown open={menuOpen} onOpenChange={setMenuOpen}>
                     <DropdownTrigger asChild>
                         <button
                             type="button"
@@ -224,6 +229,10 @@ export function SidebarChatItem({
                         {canShare && <DropdownItem onSelect={() => setShareOpen(true)}>
                             <Users className="mr-2 h-4 w-4" />
                             Share
+                        </DropdownItem>}
+                        {canShareWithSupport && <DropdownItem onSelect={() => setSupportOpen(true)}>
+                            <LifeBuoy className="mr-2 h-4 w-4" />
+                            Share with support
                         </DropdownItem>}
                         {canRename && <DropdownItem onSelect={() => setRenameOpen(true)}>
                             <Pencil className="mr-2 h-4 w-4" />
@@ -283,6 +292,11 @@ export function SidebarChatItem({
                 title="Chat not renamed"
                 message={renameError}
                 onClose={() => setRenameError(null)}
+            />
+            <ShareWithSupportModal
+                open={supportOpen}
+                chat={chat}
+                onClose={() => setSupportOpen(false)}
             />
             {shareOpen ? (
                 <ChatAccessModal

@@ -66,6 +66,27 @@ describe("SidebarChatItem role gates", () => {
         );
     });
 
+    it("offers Share with support only on a chat the user started", async () => {
+        const { unmount } = render(
+            <SidebarChatItem chat={chat({ is_owner: true })} isActive onSelect={vi.fn()} />,
+        );
+        openMenu();
+        fireEvent.click(await screen.findByText("Share with support"));
+        expect(await screen.findByRole("button", { name: "Allow access" })).toBeInTheDocument();
+        unmount();
+
+        render(
+            <SidebarChatItem
+                chat={chat({ is_owner: false, access_role: "editor", can_leave: true })}
+                isActive
+                onSelect={vi.fn()}
+            />,
+        );
+        openMenu();
+        expect(await screen.findByText("Leave")).toBeInTheDocument();
+        expect(screen.queryByText("Share with support")).not.toBeInTheDocument();
+    });
+
     it("opens chat access from an owner's Share action", async () => {
         render(
             <SidebarChatItem
