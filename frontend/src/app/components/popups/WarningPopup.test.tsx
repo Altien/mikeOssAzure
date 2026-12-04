@@ -58,6 +58,7 @@ describe("WarningPopup", () => {
             <WarningPopup
                 open
                 onClose={() => {}}
+                title="T"
                 message="M"
                 secondaryAction={{ label: "Later", onClick: onSecondary }}
             />,
