@@ -39,6 +39,11 @@ import {
     parseTabularChatSelectionKey,
 } from "@/app/lib/mikeApi";
 import { API_KEY_PROVIDERS, apiKeyStateFromStatus, hasApiKeyStatus } from "@/app/lib/apiKeyState";
+import {
+    rememberedOfferedProviders,
+    rememberOfferedProviders,
+    type OfferedProviders,
+} from "@/app/lib/offeredProviders";
 import type { Message } from "@/app/components/shared/types";
 import { applyDarkMode } from "@/app/lib/theme";
 import { notifyError } from "@/app/lib/userFacingError";
@@ -122,6 +127,12 @@ interface UserProfileContextType {
      * absent from the router lists) must not run at all.
      */
     apiKeysDegraded: boolean;
+    /**
+     * The key providers this backend offers. Until a profile says, the last
+     * answer this browser had, so a page laid out before it arrives shows
+     * the same providers. (Upstream c7506bff; null = every provider.)
+     */
+    offeredProviders: OfferedProviders;
     updateProfilePhoto: (photo: string | null) => Promise<void>;
     updateDisplayName: (name: string) => Promise<boolean>;
     updateOrganisation: (organisation: string) => Promise<boolean>;
@@ -235,6 +246,10 @@ export function UserProfileProvider({ children }: { children: ReactNode }) {
     const [profile, setProfile] = useState<UserProfile | null>(null);
     const [loading, setLoading] = useState(true);
     const [apiKeysDegraded, setApiKeysDegraded] = useState(false);
+    const [offeredProviders, setOfferedProviders] = useState<OfferedProviders>(null);
+    useLayoutEffect(() => {
+        setOfferedProviders(rememberedOfferedProviders());
+    }, []);
     const userId = user?.id ?? null;
     const identity = isAuthenticated ? userId : null;
     const identityRef = useRef(identity);
@@ -299,6 +314,11 @@ export function UserProfileProvider({ children }: { children: ReactNode }) {
             : normalized);
         const known = hasApiKeyStatus(data.apiKeyStatus);
         setApiKeysDegraded(!known);
+        if (known) {
+            const offered = data.apiKeyStatus?.providers ?? null;
+            setOfferedProviders(offered);
+            rememberOfferedProviders(offered);
+        }
         if (!known && !missingKeyStatusReported.current) {
             missingKeyStatusReported.current = true;
             reportError(new Error("profile missing apiKeyStatus"), {
@@ -870,6 +890,7 @@ export function UserProfileProvider({ children }: { children: ReactNode }) {
             profile,
             loading,
             apiKeysDegraded,
+            offeredProviders,
             updateProfilePhoto,
             updateDisplayName,
             updateOrganisation,
@@ -894,6 +915,7 @@ export function UserProfileProvider({ children }: { children: ReactNode }) {
             profile,
             loading,
             apiKeysDegraded,
+            offeredProviders,
             updateProfilePhoto,
             updateDisplayName,
             updateOrganisation,

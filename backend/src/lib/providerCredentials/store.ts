@@ -41,6 +41,7 @@ import type { ProviderSettings, AzureOpenaiSettings, UserApiKeys } from "../llm"
 import type { ApiKeyName } from "../llm/types";
 
 import type { ApiKeyOwner, ApiKeyProvider, ApiKeyStatus, PooledKeyStatus } from "./types";
+import { isDesktopBackend, isProviderOffered } from "../desktop";
 export type {
     ApiKeyProvider,
     ApiKeySource,
@@ -55,7 +56,7 @@ const POOLED_MODEL_PROVIDERS = ["claude", "gemini", "openai", "kimi", "mistral",
 const ORG_PROVIDERS = ["claude", "gemini", "openai", "kimi", "mistral", "openrouter", "opencode-go", "vercel", "courtlistener", "azure_openai", "bedrock", "azure", "azure-foundry", "vertex", "xai", "zai", "cohere", "custom", "meta", ...WEB_SEARCH_BACKENDS] as const;
 
 export function normalizeApiKeyProvider(value: unknown): ApiKeyProvider | null {
-    return typeof value === "string" && (ORG_PROVIDERS as readonly string[]).includes(value)
+    return typeof value === "string" && (ORG_PROVIDERS as readonly string[]).includes(value) && isProviderOffered(value)
         ? value as ApiKeyProvider : null;
 }
 
@@ -93,6 +94,7 @@ export async function getUserApiKeyStatus(userId: string, db: Db = createServerS
             }
         }
     }
+    if (isDesktopBackend()) status.providers = ORG_PROVIDERS.filter(isProviderOffered) as ApiKeyProvider[];
     return status;
 }
 
@@ -650,6 +652,7 @@ export async function getApiKeyStatusFor(owner: ApiKeyOwner, db: Db = createServ
         status[provider] = configured;
         status.sources[provider] = configured ? "env" : null;
     }
+    if (isDesktopBackend()) status.providers = ORG_PROVIDERS.filter(isProviderOffered) as ApiKeyProvider[];
     return status;
 }
 

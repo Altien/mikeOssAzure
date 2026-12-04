@@ -22,7 +22,7 @@
     "e2e": "node e2e/app.e2e.mjs",
     "e2e:flows": "node e2e/flows.e2e.mjs",
     "e2e:local": "node e2e/local.e2e.mjs",
-    "test": "node --test src/local/*.test.js",
+    "test": "node --test \"src/**/*.test.*\"",
     "icon": "electron scripts/render-icon.js && bash scripts/make-icns.sh",
     "preinstall": "npx only-allow pnpm"
   },
@@ -32,6 +32,9 @@
     "playwright-core": "^1.61.1"
   },
   "dependencies": {
+    "@earendil-works/chord": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-durable": "1.8.0",
     "pg": "^8.23.0"
   },
   "packageManager": "pnpm@11.1.2"

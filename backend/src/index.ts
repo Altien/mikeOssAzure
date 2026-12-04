@@ -26,10 +26,12 @@ import { checkSchemaVersion } from "./lib/schemaCheck";
 import { initServerSessionKeys } from "./lib/serverSession";
 import { closeStreamRunCluster, initStreamRunCluster, streamRunCluster } from "./lib/streamRunCluster";
 import { installStreamRunRelayHandler } from "./lib/streamRuns";
-import { submitClientToolResult } from "./modules/chat/chat.service";
+import { preloadDesktopJournal, recoverDesktopChatTurns, submitClientToolResult } from "./modules/chat/chat.service";
+import { preloadPiModelLayer } from "./lib/llm/pi/load";
+import { isDesktopBackend } from "./lib/desktop";
 import { enforceDocumentLifecycleMigration } from "./lib/dbq/lifecycleGuard";
 import { ensureInstallTenant } from "./lib/tenantContext";
-import { createPlatformSupabase } from "./lib/supabase";
+import { createPlatformSupabase, createServerSupabase } from "./lib/supabase";
 import { startAllWorkers, stopAllWorkers, WORKER_ROLES, type WorkerRole } from "./workerRuntime";
 import { startRoleThreads, stopRoleThreads } from "./lib/workerRoleThreads";
 import { initSentry } from "./lib/observability/sentry";
@@ -102,6 +104,9 @@ async function start(): Promise<void> {
   // other database-dependent startup) so a missing migration is reported as
   // such rather than as a stream-run connection failure.
   await enforceDocumentLifecycleMigration();
+  if (process.env.MIKE_DESKTOP_PI_JOURNAL_DIR) {
+    await recoverDesktopChatTurns(createServerSupabase(), process.env.MIKE_DESKTOP_PI_JOURNAL_DIR);
+  }
   await probeStampRuntime();
   // Multi-tenant phase 1: the install's tenant row exists before any request
   // or job writes a row whose tenant_id defaults from the request context.
@@ -139,6 +144,13 @@ async function start(): Promise<void> {
   const server = listenOrFail(buildApp(), PORT, () => {
     console.log(`Mike backend running on port ${PORT} (workers: ${workersMode})`);
     rootLog().info("process.start", { port: PORT, workersMode });
+    if (isDesktopBackend()) {
+      // Best effort: a turn loads these itself if this has not finished.
+      void Promise.all([
+        preloadPiModelLayer(),
+        preloadDesktopJournal(),
+      ]).catch(() => {});
+    }
     void checkSchemaVersion().catch(() => {});
   }, undefined, HOST);
 

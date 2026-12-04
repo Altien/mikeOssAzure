@@ -48,6 +48,12 @@ export type ApiKeyStatus = Record<ApiKeyProvider, boolean> & {
     modelAllowlist?: readonly string[] | null;
     /** Per-provider key ownership and member policy, when applicable. */
     pooledKeys?: Partial<Record<ApiKeyProvider, PooledKeyStatus>>;
+    /**
+     * The providers this backend offers, when they differ from the web's:
+     * the desktop backend sends them, a web deployment does not, and then
+     * offers every one. (Upstream c7506bff.)
+     */
+    providers?: ApiKeyProvider[];
 };
 
 export type PooledKeyStatus = {

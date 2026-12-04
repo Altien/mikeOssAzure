@@ -3,6 +3,7 @@
 // provider translates internally.
 
 import type { WebSource } from "@mike/contracts";
+import type { LlmUsageEvent } from "./usage";
 
 export type Provider =
     | "claude"
@@ -276,6 +277,23 @@ export type LlmFeature =
     | "unspecified";
 
 export type StreamFollowUp = { instruction: string; tool: string };
+
+/** A one-shot completion: one prompt, the model's text back. */
+export type CompleteProviderParams = {
+    model: string;
+    systemPrompt?: string;
+    user: string;
+    maxTokens?: number;
+    abortSignal?: AbortSignal;
+    apiKeys?: UserApiKeys;
+    // Dev divergences carried from its pre-split providers.ts completeWithProvider.
+    prefixCache?: { length: number; key: string };
+    jsonSchema?: unknown;
+    reasoningEffort?: "none" | "low" | "high" | "max";
+    feature?: LlmFeature;
+    maxRetries?: number;
+    onUsage?: (event: LlmUsageEvent, recorded: boolean) => void;
+};
 
 export type StreamChatResult = {
     fullText: string;
