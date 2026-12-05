@@ -3,7 +3,6 @@
 import { useCallback, useState, useRef, useEffect } from "react";
 import {
   createGoogleDrivePickerSession,
-  isMfaRequiredError,
 } from "@/app/lib/mikeApi";
 import { useRequestOwner } from "@/app/hooks/useRequestOwner";
 import { useWorkspace } from "@/app/contexts/WorkspaceContext";
@@ -18,8 +17,7 @@ import { userFacingApiError } from "@/app/lib/userFacingError";
  * `workspace` is the workspace whose Drive connection is used ("personal"
  * or an organization id): the one the files are being added for.
  *
- * An MFA challenge is rethrown so the page's step-up flow can retry the
- * action; every other failure becomes the status message.
+ * A failure becomes the status message.
  */
 export function useGoogleDrivePicker(workspace?: string) {
   const owner = useRequestOwner();
@@ -48,7 +46,9 @@ export function useGoogleDrivePicker(workspace?: string) {
       );
     } catch (error) {
       if (!isCurrent() || controller.signal.aborted) return;
-      if (isMfaRequiredError(error)) throw error;
+      // Dev divergence (sync-log: f81661be): dev has no MFA step-up retry flow
+      // on this page (Entra owns MFA), so a failure becomes the status message
+      // like every other error, as upstream now does.
       setMessage(
         userFacingApiError(
           error,

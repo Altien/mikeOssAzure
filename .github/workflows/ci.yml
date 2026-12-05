@@ -9,13 +9,17 @@ on:
     branches: [main]
   # Include stacked PRs whose base is another feature branch.
   pull_request:
+    # ready_for_review: a draft's checks are skipped until it is marked ready.
+    # closed: runs no job; the run only takes this workflow's concurrency
+    # group, which cancels the closed or merged PR's unfinished runs.
+    types: [opened, synchronize, reopened, ready_for_review, closed]
 
 # Don't pile up runs on rapid pushes to the same PR: a new push cancels the
 # superseded run so it stops holding job slots (the org's concurrent-job cap is
 # shared by every workflow). Pushes to main each get their own group (keyed by
 # sha) and are never cancelled.
 concurrency:
-  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
@@ -23,6 +27,8 @@ permissions:
 
 jobs:
   backend:
+    if: github.event.action != 'closed' && !github.event.pull_request.draft
+    name: Backend build and tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -56,6 +62,8 @@ jobs:
         run: bash scripts/test-google-workspace-db.sh
 
   frontend:
+    if: github.event.action != 'closed' && !github.event.pull_request.draft
+    name: Frontend build and tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -88,6 +96,7 @@ jobs:
       - run: pnpm run catalog:build
 
   word-addin:
+    if: github.event.action != 'closed' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     env:
       REACT_APP_API_BASE_URL: /api

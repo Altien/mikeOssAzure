@@ -114,7 +114,12 @@ export const WORKER_ROLES: readonly WorkerRole[] = ["jobs", "uploads"];
 let started = false;
 
 /** Start every background worker (idempotent). */
-export async function startAllWorkers(roles: readonly WorkerRole[] = WORKER_ROLES): Promise<void> {
+export async function startAllWorkers(
+    roles: readonly WorkerRole[] = WORKER_ROLES,
+    // False for the standalone worker process (src/worker.ts): the API runs
+    // elsewhere, so nothing in this process announces a queued upload.
+    options: { apiInProcess?: boolean } = {},
+): Promise<void> {
     if (started) return;
     await enforceDocumentLifecycleMigration();
     await probeStampRuntime();
@@ -150,7 +155,10 @@ export async function startAllWorkers(roles: readonly WorkerRole[] = WORKER_ROLE
     // Upload-session processing: lease-based claims over Postgres, so any
     // number of runtimes can poll concurrently without double-processing.
     const uploadProcessing = uploadProcessingConfiguration();
-    stopUploadWorker = startUploadProcessingWorkers(uploadProcessing);
+    stopUploadWorker = startUploadProcessingWorkers({
+        ...uploadProcessing,
+        hearsQueueSignal: options.apiInProcess !== false,
+    });
     console.log(
         `Upload processing started with ${uploadProcessing.concurrency} workers ` +
             `and a ${uploadProcessing.maxRunningPerUser}-job per-user cap`,
