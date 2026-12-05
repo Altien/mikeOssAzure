@@ -11,6 +11,8 @@ import {
     privacyBoundaryIntegration,
     type Operation,
     createEventScrubber,
+    firstCommit,
+    firstVersion,
     sentryEnvironment,
     normalizeApiPath,
     parseSampleRate,

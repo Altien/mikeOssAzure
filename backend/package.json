@@ -9,7 +9,7 @@
     "predev": "node scripts/check-node-version.cjs",
     "dev": "tsx watch --import ./dev-log.mjs src/index.ts",
     "dev:nolog": "tsx watch src/index.ts",
-    "build": "tsc",
+    "build": "tsc && node ../packages/client/src/releaseName.cjs dist/build-identity.json",
     "typecheck:test": "tsc -p tsconfig.test.json",
     "typecheck:contracts": "tsc -p ../packages/contracts/tsconfig.json",
     "sync:workflows": "node dist/jobs/syncWorkflows.js",

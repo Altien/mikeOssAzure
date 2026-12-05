@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-var-requires */
 const path = require("path");
 // Release identity shared with the web app and its Next build config.
-const { releaseName } = require(
+const { releaseName, resolveBuildIdentity } = require(
   path.resolve(__dirname, "..", "packages", "client", "src", "releaseName.cjs"),
 );
 const fs = require("fs");
@@ -30,6 +30,19 @@ module.exports = async (_env, options) => {
     }
     process.loadEnvFile(localEnvPath);
   }
+
+  // The version and commit the bundle is stamped with: the build arguments
+  // when given, else the checked-in VERSION file and the build platform's
+  // commit or the checkout's HEAD (packages/client/src/releaseName.cjs).
+  const identity = resolveBuildIdentity({
+    ...process.env,
+    MIKE_VERSION: process.env.REACT_APP_MIKE_VERSION || process.env.MIKE_VERSION,
+    GIT_SHA: process.env.REACT_APP_GIT_SHA || process.env.GIT_SHA,
+  });
+  // EnvironmentPlugin prefers a variable that is set, even to "" (the
+  // Dockerfile sets both), over its default, so the identity goes there.
+  process.env.REACT_APP_MIKE_VERSION = identity.version;
+  process.env.REACT_APP_GIT_SHA = identity.gitSha;
 
   if (!isDev) {
     // Dev fork: no Supabase URL/key — sign-in is Entra (MSAL) and its tenant /
@@ -153,8 +166,8 @@ module.exports = async (_env, options) => {
           release: {
             name: releaseName(
               undefined,
-              process.env.REACT_APP_MIKE_VERSION,
-              process.env.REACT_APP_GIT_SHA,
+              identity.version,
+              identity.gitSha,
             ),
           },
           telemetry: false,
@@ -270,12 +283,13 @@ module.exports = async (_env, options) => {
         REACT_APP_WEB_APP_URL: isDev
           ? process.env.REACT_APP_WEB_APP_URL || "http://localhost:3000"
           : "",
-        // Release identity (sync-log: 3bcac35a). The DSN stays runtime
-        // (/config); only the build's version and commit are baked, so the
-        // pane tags events with the release its maps were uploaded under.
-        REACT_APP_GIT_SHA: process.env.REACT_APP_GIT_SHA || "",
-        REACT_APP_MIKE_VERSION: process.env.REACT_APP_MIKE_VERSION || "",
-      }),
+        // Release identity (sync-log: 3bcac35a; upstream 4cb9ff70 resolution:
+        // identity.version/gitSha fall back to /VERSION and the platform or
+        // checkout commit when no build arguments are given). The DSN stays
+        // runtime (/config); only the build's version and commit are baked, so
+        // the pane tags events with the release its maps were uploaded under.
+        REACT_APP_GIT_SHA: identity.gitSha,
+        REACT_APP_MIKE_VERSION: identity.version,
       ...sentryPlugins,
     ],
     devServer: devServerConfig,

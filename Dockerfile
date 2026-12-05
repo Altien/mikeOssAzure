@@ -89,6 +89,13 @@ RUN pnpm install --frozen-lockfile
 COPY backend/tsconfig.json ./
 COPY backend/src ./src
 COPY packages/contracts /packages/contracts
+# Release identity stamp (upstream 4cb9ff70): `pnpm run build` runs
+# packages/client/src/releaseName.cjs to write dist/build-identity.json,
+# reading /VERSION and the MIKE_VERSION/GIT_SHA build arguments.
+COPY VERSION /VERSION
+COPY packages/client/src/releaseName.cjs /packages/client/src/releaseName.cjs
+ARG MIKE_VERSION=
+ARG GIT_SHA=
 
 RUN pnpm run build
 # Result: /app/dist — compiled JS.
