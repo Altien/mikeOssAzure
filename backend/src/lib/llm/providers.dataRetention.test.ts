@@ -281,25 +281,8 @@ describe("OpenAI Responses requests ask OpenAI not to store them", () => {
   });
 });
 
-describe("desktop Ollama transport", () => {
-  it("streams from the selected model and preserves the endpoint's keyless request", async () => {
-    vi.stubEnv("MIKE_DESKTOP_BACKEND", "1");
-    vi.stubEnv("OLLAMA_BASE_URL", "http://127.0.0.1:12345/v1");
-    vi.stubEnv("OLLAMA_API_KEY", "");
-    const fetchMock = vi.fn().mockResolvedValueOnce(chatCompletionsStream("Reviewed."));
-    vi.stubGlobal("fetch", fetchMock);
-
-    const answer = await streamTurn("ollama/custom:local", { openai: "different-account-key" });
-    expect(answer.fullText).toBe("Reviewed.");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url.toString()).toBe("http://127.0.0.1:12345/v1/chat/completions");
-    const headers = new Headers(init.headers);
-    expect(headers.get("authorization")).toBeNull();
-    expect(headers.get("user-agent")).toBe("pi");
-    expect(sentBodies(fetchMock)[0]).toMatchObject({ model: "custom:local", stream: true });
-  });
-});
+// Dev drift (sync-log: c7506bff): dev has no Ollama provider (llm/models.ts removed it),
+// so upstream's Ollama cases are not taken.
 
 describe("router requests exclude upstreams that keep or train on prompts", () => {
   it("asks OpenRouter to deny data collection, keeping the reasoning level", async () => {

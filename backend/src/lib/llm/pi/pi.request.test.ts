@@ -345,31 +345,8 @@ describe("Anthropic requests", () => {
   });
 });
 
-describe("Ollama requests", () => {
-  it("drop the host's OpenAI organization and send no key unless one is set", async () => {
-    vi.stubEnv("OPENAI_ORG_ID", "org-of-the-host");
-    const server = await provider((_request, res) => completionsAnswer(res, "ok"));
-    vi.stubEnv("OLLAMA_BASE_URL", `${server.url}/v1`);
-    vi.stubEnv("OLLAMA_API_KEY", "");
-
-    await streamPi(turn({ model: "ollama/qwen3.6" }));
-    vi.stubEnv("OLLAMA_API_KEY", "ollama-key");
-    await streamPi(turn({ model: "ollama/qwen3.6" }));
-
-    const [keyless, keyed] = server.requests;
-    expect(keyless.headers.authorization).toBeUndefined();
-    expect(keyed.headers.authorization).toBe("Bearer ollama-key");
-    for (const request of server.requests) {
-      expect(request.headers["openai-organization"]).toBeUndefined();
-      expect(request.body).toMatchObject({ model: "qwen3.6", stream: true });
-      expect(request.body.store).toBeUndefined();
-      expect(request.body.messages).toEqual([
-        { role: "system", content: "S" },
-        { role: "user", content: "hi" },
-      ]);
-    }
-  });
-});
+// Dev drift (sync-log: c7506bff): dev has no Ollama provider (llm/models.ts removed it),
+// so upstream's Ollama cases are not taken.
 
 describe("a provider the desktop app cannot serve safely", () => {
   it("is refused with an explanation, not sent through another layer", async () => {

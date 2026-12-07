@@ -34,6 +34,9 @@ async function provider(answer: (res: ServerResponse) => void): Promise<void> {
 
 beforeEach(() => {
   for (const name of ["OPENAI_API_KEY", "GEMINI_API_KEY", "MIKE_DESKTOP_BACKEND"]) vi.stubEnv(name, "");
+  // Dev drift (sync-log: c7506bff): dev's web OpenAI adapter defaults to Chat
+  // Completions; the web layer here must speak Responses like Pi to compare.
+  vi.stubEnv("OPENAI_API_MODE", "responses");
 });
 
 afterEach(async () => {

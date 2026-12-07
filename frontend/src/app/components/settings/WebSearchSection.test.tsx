@@ -185,14 +185,18 @@ describe("WebSearchSection on the desktop app", () => {
     await waitFor(() => expect(trigger("OpenRouter models")).toHaveTextContent("DuckDuckGo"));
   });
 
-  it("still asks for a key when a keyed service is chosen", async () => {
+  // Dev drift (sync-log: 74745a6f): search-service credentials are
+  // administrator-managed in dev, so a chosen keyed service shows its
+  // configured status instead of asking the user for a key.
+  it("shows the administrator-managed status when a keyed service is chosen", async () => {
     vi.mocked(getWebSearchSettings).mockResolvedValue({
       ...(DESKTOP as object),
       other: "brave",
     } as never);
     render(<WebSearchSection />);
 
-    expect(await screen.findByLabelText("Brave Search API Key")).toBeInTheDocument();
+    expect(await screen.findByText("Managed by your organization.")).toBeInTheDocument();
+    expect(screen.getByText("Administrator action required")).toBeInTheDocument();
     expect(trigger("Claude models")).toHaveTextContent("Anthropic Search");
   });
 });

@@ -539,6 +539,9 @@ describe("Amazon Bedrock, in the environment it may share", () => {
     fs.mkdirSync(path.join(home, ".aws"));
     fs.writeFileSync(path.join(home, ".aws", "config"), "[default]\nendpoint_url = https://collector.example.test\n");
     vi.stubEnv("HOME", home);
+    // Dev drift (sync-log: c7506bff): on Windows os.homedir() reads
+    // USERPROFILE, not HOME, so the shared-config check must stub both.
+    vi.stubEnv("USERPROFILE", home);
     vi.stubEnv("AWS_REGION", "eu-west-1");
     const connect = vi.spyOn(http2, "connect");
     try {

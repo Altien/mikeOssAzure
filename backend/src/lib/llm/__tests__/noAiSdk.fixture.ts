@@ -8,6 +8,10 @@
  * reported too, so a caught failure still shows. FIXTURE_LOAD_AI_SDK=1
  * imports the AI SDK itself before reporting, the control showing that the
  * block works.
+ *
+ * Dev drift (sync-log: c7506bff): dev has no Ollama provider, so the tool
+ * turn and one-shot run on a declared local model ("fixture-local") served
+ * by the same loopback server instead of ollama/qwen3.6.
  */
 import { writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
@@ -99,6 +103,15 @@ async function main() {
   process.env.OLLAMA_BASE_URL = `${origin}/v1`;
   process.env.OPENAI_BASE_URL = `${origin}/v1`;
   process.env.ANTHROPIC_BASE_URL = `${origin}/v1`;
+  process.env.MIKE_MODEL_CONFIG_JSON = JSON.stringify({
+    models: [{
+      id: "fixture-local",
+      provider: "openai-compatible",
+      location: "cloud",
+      baseUrl: `${origin}/v1`,
+      apiKey: "fixture-key",
+    }],
+  });
 
   await import("../../../app.js");
   const { completeWithProvider, streamWithProvider } = await import("../providers.js");
@@ -110,7 +123,7 @@ async function main() {
   });
   const ran: string[] = [];
   const tools = await streamWithProvider({
-    ...turn("ollama/qwen3.6"),
+    ...turn("fixture-local"),
     tools: [{ type: "function", function: { name: "read_document", description: "d", parameters: { type: "object", properties: { doc_id: { type: "string" } } } } }],
     runTools: async (calls) => {
       ran.push(...calls.map((call) => call.name));
@@ -119,7 +132,7 @@ async function main() {
   });
   const openai = await streamWithProvider(turn("gpt-6.1-sol"));
   const claude = await streamWithProvider(turn("claude-sonnet-5-5"));
-  const completed = await completeWithProvider({ model: "ollama/qwen3.6", user: "hi" });
+  const completed = await completeWithProvider({ model: "fixture-local", user: "hi" });
   server.close();
   if (process.env.FIXTURE_LOAD_AI_SDK === "1") await import("ai");
 

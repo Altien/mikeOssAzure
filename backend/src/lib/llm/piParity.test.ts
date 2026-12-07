@@ -179,10 +179,14 @@ const CASES: Array<[string, UserApiKeys, ReasoningLevel]> = [
   ["vertex/meta/llama-4-maverick-17b-128e-instruct-maas", VERTEX, "none"],
   ["custom/my-model", CUSTOM, "none"],
   ["declared-model", {}, "none"],
-  ["ollama/llama4", {}, "none"],
+  // Dev drift (sync-log: c7506bff): dev has no Ollama provider, so upstream's
+  // ollama/llama4 parity cases are not taken.
 ];
 
 beforeEach(() => {
+  // Dev drift (sync-log: c7506bff): dev's web OpenAI adapter defaults to Chat
+  // Completions; Pi always uses Responses. Parity is measured on Responses.
+  vi.stubEnv("OPENAI_API_MODE", "responses");
   vi.stubEnv(
     "MIKE_MODEL_CONFIG_JSON",
     JSON.stringify({
@@ -265,7 +269,6 @@ const SESSION_CASES: Array<[string, string, UserApiKeys, Record<string, string>?
   ["a declared model at OpenAI", "declared-openai", {}],
   ["a declared model at OpenCode", "declared-opencode", {}],
   ["a custom endpoint at OpenRouter", "custom/anthropic/claude-sonnet-5-5", { custom: "ck-123456789", providerSettings: { custom: { baseUrl: "https://openrouter.ai/api/v1" } } }],
-  ["Ollama at OpenRouter", "ollama/llama4", {}, { OLLAMA_BASE_URL: "https://openrouter.ai/api/v1" }],
   ["OpenRouter", "openrouter/anthropic/claude-sonnet-5-5", { openrouter: "or-key-123456" }],
   ["OpenCode Go", "opencode-go/glm-5.2", { "opencode-go": "oc-key-123456" }],
   ["OpenCode Go Messages", "opencode-go/minimax-m3", { "opencode-go": "oc-key-123456" }],
