@@ -36,6 +36,7 @@ const mocks = vi.hoisted(() => ({
   setOperation: vi.fn(),
   markStage: vi.fn(),
   notifyUploadJobDueAt: vi.fn(),
+  maxUploadBytes: 100 * 1024 * 1024,
   countPagesWithoutText: vi.fn(async (_buf: ArrayBuffer): Promise<number | null> => null),
   createDocumentVersion: vi.fn(),
   updateDocumentVersion: vi.fn(),
@@ -392,6 +393,7 @@ describe("upload processing", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    mocks.maxUploadBytes = 100 * 1024 * 1024;
     processingTempRoot = await mkdtemp(join(tmpdir(), "mike-upload-test-"));
     process.env.UPLOAD_PROCESSING_TEMP_DIR = processingTempRoot;
     mocks.createFileReadStream.mockImplementation(() =>
