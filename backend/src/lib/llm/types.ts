@@ -3,7 +3,6 @@
 // provider translates internally.
 
 import type { WebSource } from "@mike/contracts";
-import type { LlmUsageEvent } from "./usage";
 
 export type Provider =
     | "claude"
@@ -292,7 +291,10 @@ export type CompleteProviderParams = {
     reasoningEffort?: "none" | "low" | "high" | "max";
     feature?: LlmFeature;
     maxRetries?: number;
-    onUsage?: (event: LlmUsageEvent, recorded: boolean) => void;
+    // The concrete event is usage.ts's LlmUsageEvent; typed as never here so
+    // llm/usage.ts need not import this module's types cycle-free (a handler
+    // for the concrete event is assignable to a never-parameter handler).
+    onUsage?: (event: never, recorded: boolean) => void;
 };
 
 export type StreamChatResult = {
