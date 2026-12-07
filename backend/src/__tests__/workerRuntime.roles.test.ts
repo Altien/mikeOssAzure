@@ -92,14 +92,16 @@ describe("worker roles", () => {
   });
 
   it("lets the upload worker rely on the queue signal only when the API shares its process", async () => {
-    startAllWorkers(["uploads"]);
+    // Dev drift: dev's startAllWorkers is async (readiness/secret probes run
+    // before role selection), so the calls are awaited, unlike upstream's.
+    await startAllWorkers(["uploads"]);
     expect(mocks.startUploads).toHaveBeenLastCalledWith(
       expect.objectContaining({ hearsQueueSignal: true }),
     );
     await stopAllWorkers();
 
     // src/worker.ts: the API is another process, so the worker must poll.
-    startAllWorkers(undefined, { apiInProcess: false });
+    await startAllWorkers(undefined, { apiInProcess: false });
     expect(mocks.startUploads).toHaveBeenLastCalledWith(
       expect.objectContaining({ hearsQueueSignal: false }),
     );
