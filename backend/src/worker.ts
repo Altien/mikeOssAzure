@@ -42,7 +42,7 @@ for (const warning of extractionLauncherWarnings()) {
 void getKeyVaultConfig("sentry-dsn").catch(() => "").then((dsn) => {
     if (dsn) process.env.SENTRY_DSN = dsn;
     initSentry("worker");
-    return startAllWorkers();
+    return startAllWorkers(undefined, { apiInProcess: false });
 }).then(() => {
     logging.debugSwitches.start(readTenantDebugSwitches);
     console.log("Mike worker process running");

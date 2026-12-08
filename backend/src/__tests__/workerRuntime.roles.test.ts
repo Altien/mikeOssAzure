@@ -90,6 +90,22 @@ describe("worker roles", () => {
     expect(mocks.startUploads).toHaveBeenCalledOnce();
     expect(mocks.startDbJobRunner).toHaveBeenCalledOnce();
   });
+
+  it("lets the upload worker rely on the queue signal only when the API shares its process", async () => {
+    // Dev drift: dev's startAllWorkers is async (readiness/secret probes run
+    // before role selection), so the calls are awaited, unlike upstream's.
+    await startAllWorkers(["uploads"]);
+    expect(mocks.startUploads).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hearsQueueSignal: true }),
+    );
+    await stopAllWorkers();
+
+    // src/worker.ts: the API is another process, so the worker must poll.
+    await startAllWorkers(undefined, { apiInProcess: false });
+    expect(mocks.startUploads).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hearsQueueSignal: false }),
+    );
+  });
 });
 
 describe("mcp-refresh-sweep failures", () => {

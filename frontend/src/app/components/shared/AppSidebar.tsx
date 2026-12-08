@@ -17,6 +17,7 @@ import {
     ChevronDown,
     PackageOpen,
     Loader2,
+    CircleHelp,
 } from "lucide-react";
 import { useAuth } from "@/app/contexts/AuthContext";
 import { useUserProfile } from "@/app/contexts/UserProfileContext";
@@ -468,7 +469,16 @@ export function AppSidebar({ isOpen, onToggle }: AppSidebarProps) {
     // with anything that follows the name (the switcher's chevron).
     const renderSidebarMark = (trailing?: ReactNode) => (
         <>
-            <span className="flex shrink-0">
+            {/* Fades in with the section buttons: at the start of the opening
+                the sidebar is still narrow, and the logo sat over the toggle.
+                100ms in, the toggle has already moved well clear of it. */}
+            <span
+                data-slot="sidebar-logo"
+                className={cn(
+                    "flex shrink-0",
+                    shouldAnimate && "sidebar-fade-in",
+                )}
+            >
                 <SidebarLogo organization={activeOrganization} />
             </span>
             {sidebarHeading === null ? (
@@ -504,20 +514,25 @@ export function AppSidebar({ isOpen, onToggle }: AppSidebarProps) {
             )}
             <div
                 className={cn(
+                    // Collapsed, it is as wide as one 28px control inside
+                    // the 4px inset and the 1px border on each side.
                     isOpen
-                        ? "w-62 h-[calc(100dvh-1rem)] md:h-[calc(100dvh-1.5rem)]"
-                        : "max-md:hidden w-[42px] md:h-[calc(100dvh-1.5rem)] h-auto pointer-events-none md:pointer-events-auto",
+                        ? "w-60 h-[calc(var(--app-viewport-height)-1rem)] md:h-[calc(var(--app-viewport-height)-1.5rem)]"
+                        : "max-md:hidden w-[38px] md:h-[calc(var(--app-viewport-height)-1.5rem)] h-auto pointer-events-none md:pointer-events-auto",
                     // Collapsed, the ends are full semicircles. The radii are
                     // lengths, not rounded-full, so the change animates with
                     // the width.
-                    isOpen ? "rounded-2xl" : "rounded-[21px]",
-                    "my-2 ml-2 mr-0 md:my-3 md:ml-3 md:mr-0 overflow-visible",
+                    isOpen ? "rounded-2xl" : "rounded-[19px]",
+                    // From md up, where the page sits beside it, every page
+                    // is this 8px from it, whatever it is laid out on, so
+                    // pages do not set a gap of their own on that side.
+                    "my-2 ml-2 mr-0 md:my-3 md:ml-3 md:mr-2 overflow-visible",
                     LIQUID_GLASS_FLOAT_CLASS,
                     // The one inset for everything in the sidebar. The header
                     // and the account button are their 28px controls' height,
-                    // so the header's middle sits 20px down: level with the
+                    // so the header's middle sits 18px down: level with the
                     // page title beside it.
-                    "absolute z-[99] flex shrink-0 flex-col p-1.5 transition-all duration-300 motion-reduce:transition-none md:relative",
+                    "absolute z-[99] flex shrink-0 flex-col p-1 transition-all duration-300 motion-reduce:transition-none md:relative",
                 )}
             >
                 {/* Toggle + Logo */}
@@ -598,7 +613,10 @@ export function AppSidebar({ isOpen, onToggle }: AppSidebarProps) {
                         aria-label={isOpen ? "Close sidebar" : "Open sidebar"}
                         className={cn(
                             "group flex h-7 w-7 shrink-0 items-center justify-center transition-[border-radius] duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500/40",
-                            isOpen ? "rounded-md" : "rounded-[14px]",
+                            // Concentric with the sidebar's own corner: its
+                            // radius (16px open, 19px collapsed) less the 1px
+                            // border and the 4px inset.
+                            isOpen ? "rounded-[11px]" : "rounded-[14px]",
                             !toggleHoverSuppressed && LIQUID_GLASS_HOVER_CLASS,
                         )}
                         title={isOpen ? "Close sidebar" : "Open sidebar"}
@@ -623,7 +641,7 @@ export function AppSidebar({ isOpen, onToggle }: AppSidebarProps) {
                     never grows past the screen or slides under the footer. */}
                 <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
                     {/* Nav items */}
-                    <div className="flex flex-col gap-1.5 pt-1">
+                    <div className="flex flex-col gap-1.5 pt-1.5">
                         {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
                             const isActive =
                                 href === "/assistant"
@@ -1037,6 +1055,13 @@ export function AppSidebar({ isOpen, onToggle }: AppSidebarProps) {
                                       )}
                                   </DropdownItem>
                               ) : null}
+                              <DropdownItem
+                                  onSelect={() => router.push("/help")}
+                                  className="h-8 gap-2 rounded-md px-2 py-2 text-sm font-medium text-gray-700 hover:text-gray-700 focus:text-gray-700 data-[selected=true]:text-gray-900 data-[selected=true]:hover:text-gray-900 data-[selected=true]:focus:text-gray-900"
+                              >
+                                  <CircleHelp className="h-4 w-4 text-black" />
+                                  Help
+                              </DropdownItem>
                               <DropdownItem
                                   onSelect={() => {
                                       void handleSignOut();

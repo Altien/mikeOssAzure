@@ -50,7 +50,7 @@ import {
   PopoverTrigger,
 } from "@/app/components/ui/popover";
 import { PageHeader } from "@/app/components/shared/PageHeader";
-import { PageSheet } from "@/app/components/shared/PageSheet";
+import { OpenPage } from "@/app/components/shared/PageSheet";
 import {
   SkeletonLine,
   SkeletonCheckbox,
@@ -507,7 +507,7 @@ function AuditHistoryOwned({
   );
 
   return (
-    <PageSheet>
+    <OpenPage>
       <PageHeader
         shrink
         breadcrumbs={[
@@ -886,7 +886,7 @@ function AuditHistoryOwned({
           onExport={(range) => void handleExport(range)}
         />
       )}
-    </PageSheet>
+    </OpenPage>
   );
 }
 

@@ -8,6 +8,7 @@ import { log, tpl } from "./log";
 import { getTenantSettings, type TenantSettings } from "./tenantSettings";
 import { currentTenant } from "./tenantContext";
 import { allowedMemberCatalogIds, isMemberKeyProvider, MEMBER_KEY_PROVIDERS, memberKeyPolicy } from "./llm/memberKeys";
+import { isProviderOffered, notOfferedOnDesktopMessage } from "./desktop";
 
 export type RouterSlug =
     | DirectCatalogProvider
@@ -120,6 +121,14 @@ export async function resolveRequestedModel(
     const resolved = resolveModel(requested, fallback);
     const router = routerForModelId(resolved);
     if (!router) return resolved;
+    if (!isProviderOffered(router)) {
+        if (onOutsideSelection === "throw") {
+            throw new ProviderConfigurationError(
+                notOfferedOnDesktopMessage(ROUTER_LABELS[router]),
+            );
+        }
+        return fallback;
+    }
     // Internal callers without a workspace keep the built-in catalogue.
     // Tenant work and every organisation workspace use saved selections.
     if (!orgId && !currentTenant() && directBuiltInRouters.has(resolved)) return resolved;

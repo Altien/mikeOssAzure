@@ -319,7 +319,7 @@ describe("reassigning", () => {
     );
     await waitFor(() =>
       expect(mocks.notifySuccess).toHaveBeenCalledWith(
-        "Reassigned to William Chen.",
+        "Reassigned to William Chen",
       ),
     );
     expect(mocks.listOrgDepartures).toHaveBeenCalledTimes(2);
@@ -451,7 +451,7 @@ describe("deleting", () => {
     );
     await waitFor(() =>
       expect(mocks.notifySuccess).toHaveBeenCalledWith(
-        "Archived work deleted.",
+        "Archived work deleted",
       ),
     );
   });

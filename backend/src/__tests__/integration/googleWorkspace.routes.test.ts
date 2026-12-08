@@ -147,7 +147,6 @@ describe("Google Workspace routes", () => {
       expect(relay.headers["referrer-policy"]).toBe("no-referrer");
       const finish = `/user/integrations/${provider}/oauth/finish?state=s&code=c`;
       expect((await request(app).get(finish)).status).toBe(401);
-      mocks.auth = true;
       expect(mocks.complete).not.toHaveBeenCalled();
     },
   );

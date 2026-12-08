@@ -16,6 +16,7 @@ COPY frontend/public/icons/ /app/frontend/public/icons/
 COPY packages/contracts/ /app/packages/contracts/
 COPY packages/ui/ /app/packages/ui/
 COPY packages/client/ /app/packages/client/
+COPY VERSION /app/VERSION
 # Release identity (docs/observability.md): mike@<version>+<sha12>. The DSN
 # is not baked; the pane reads it from runtime /config.
 ARG MIKE_VERSION=

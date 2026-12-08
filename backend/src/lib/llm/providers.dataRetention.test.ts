@@ -186,7 +186,8 @@ describe("OpenAI Responses requests ask OpenAI not to store them", () => {
     expect(sentBodies(fetchMock)[0]).toMatchObject({ store: false });
   });
 
-  it("carries the reasoning itself, not a stored reference, into the next tool step", async () => {
+  it.each(["server", "desktop"])("carries reasoning into the next tool step through the %s transport", async (runtime) => {
+    vi.stubEnv("MIKE_DESKTOP_BACKEND", runtime === "desktop" ? "1" : "");
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(responsesToolCallStream("gpt-6.1-sol"))
@@ -218,6 +219,11 @@ describe("OpenAI Responses requests ask OpenAI not to store them", () => {
     });
 
     expect(result.fullText).toBe("Done.");
+    for (const [, init] of fetchMock.mock.calls) {
+      const headers = new Headers(init.headers);
+      expect(headers.get("user-agent") === "pi").toBe(runtime === "desktop");
+      expect(headers.get("authorization")).toBe("Bearer test-key");
+    }
     const [first, second] = sentBodies(fetchMock);
     for (const body of [first, second]) {
       expect(body.store).toBe(false);
@@ -274,6 +280,9 @@ describe("OpenAI Responses requests ask OpenAI not to store them", () => {
     expect(sentBodies(fetchMock)[0]).toMatchObject({ store: false });
   });
 });
+
+// Dev drift (sync-log: c7506bff): dev has no Ollama provider (llm/models.ts removed it),
+// so upstream's Ollama cases are not taken.
 
 describe("router requests exclude upstreams that keep or train on prompts", () => {
   it("asks OpenRouter to deny data collection, keeping the reasoning level", async () => {

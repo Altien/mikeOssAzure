@@ -27,6 +27,7 @@ import {
     type PooledKeyStatus,
 } from "@/app/lib/mikeApi";
 import { reportFault, userFacingApiError } from "@/app/lib/userFacingError";
+import { isProviderOffered } from "@/app/lib/offeredProviders";
 
 /**
  * Pooled mode: the organisation decides who supplies each provider's key. A
@@ -145,10 +146,11 @@ function PooledProviderCard({
 }
 
 function PooledProviders({ pooledKeys, memberOnly = false }: { pooledKeys: PooledKeys; memberOnly?: boolean }) {
-    const { reloadProfile } = useUserProfile();
+    const { reloadProfile, offeredProviders } = useUserProfile();
     const { refreshOrgApiKeys } = useWorkspace();
     const fields = MODEL_API_KEY_FIELDS.filter(({ provider }) =>
-        !memberOnly || pooledKeys[provider]?.memberKeyPolicy === "any" || pooledKeys[provider]?.memberKeyPolicy === "listed");
+        isProviderOffered(provider, offeredProviders) &&
+        (!memberOnly || pooledKeys[provider]?.memberKeyPolicy === "any" || pooledKeys[provider]?.memberKeyPolicy === "listed"));
     if (!fields.length) return null;
     return (
         <div className="@container space-y-8">
@@ -210,7 +212,7 @@ export function PersonalProviderKeys({
     /** A sentence above the grids, where the page needs one. */
     intro?: ReactNode;
 }) {
-    const { profile, loading, updateApiKeyEnabled } = useUserProfile();
+    const { profile, loading, offeredProviders, updateApiKeyEnabled } = useUserProfile();
     const [busyProvider, setBusyProvider] = useState<ApiKeyProvider | null>(null);
     const [toggleError, setToggleError] = useState<string | null>(null);
     const [selectedProvider, setSelectedProvider] = useState<string | null>(
@@ -298,6 +300,7 @@ export function PersonalProviderKeys({
                 // known yet: every card waits in the second section.
                 const fields = MODEL_API_KEY_FIELDS.filter(
                     (field) =>
+                        isProviderOffered(field.provider, offeredProviders) &&
                         (!loading &&
                             profile?.apiKeys[field.provider]?.source ===
                                 "user") === section.active,

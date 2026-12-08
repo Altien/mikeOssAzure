@@ -92,6 +92,8 @@ ROUTE_PARTS.add('diag');
 ROUTE_PARTS.add('tenant-admin');
 // Dev divergence: the support report mount.
 for (const part of 'support-reports withdraw'.split(' ')) ROUTE_PARTS.add(part);
+// Dev divergence: consented support access (docs/prd/support-access).
+for (const part of 'support-access support-api grants approve grant conversations'.split(' ')) ROUTE_PARTS.add(part);
 // Dev divergence: the browser Sentry tunnel mount (sync-log: 3bcac35a).
 ROUTE_PARTS.add('monitoring');
 ROUTE_PARTS.add('prompts');

@@ -24,6 +24,7 @@ import { tabularRouter } from "./modules/tabular/tabular.routes";
 import { workflowsRouter } from "./modules/workflows/workflows.routes";
 import { quickActionsRouter } from "./modules/quick-actions/quickActions.routes";
 import { supportRouter } from "./modules/support/support.routes";
+import { supportAccessRouter, supportApiRouter } from "./modules/support-access/supportAccess.routes";
 import { workflowAddonsRouter } from "./modules/workflows/workflowAddons.routes";
 import { userRouter } from "./modules/user/user.routes";
 import { modelsRouter } from "./modules/models/models.routes";
@@ -404,6 +405,9 @@ export function buildApp(): express.Express {
   app.use("/api/workflows", workflowsRouter);
   app.use("/api/quick-actions", quickActionsRouter);
   app.use("/api/support-reports", supportRouter);
+  // Consented support access (docs/prd/support-access); the API takes only a grant credential.
+  app.use("/api/support-access", supportAccessRouter);
+  app.use("/api/support-api", supportApiRouter);
   app.use("/api/workflow-addons", workflowAddonsRouter);
   app.use("/api/models", modelsRouter);
   app.use("/api/user", userRouter);

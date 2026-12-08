@@ -32,6 +32,13 @@ export default defineConfig({
     globals: false,
     include: ["src/**/*.{test,spec}.ts"],
     setupFiles: ["src/test/setup.ts"],
+    // Generous timeouts so cold-start module transform/import latency
+    // can't cause spurious timeout failures on a cold CI runner. Warm
+    // tests finish in ~1s; this only guards the pathological cold case —
+    // it does not mask hangs. (Upstream vitest.config.mts; Pi retry tests
+    // legitimately take ~6s of backoff.)
+    testTimeout: 20000,
+    hookTimeout: 20000,
     coverage: {
       provider: "v8",
       reporter: ["text", "html", "lcov"],

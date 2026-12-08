@@ -49,6 +49,7 @@ export const FIXTURE_KEYS = [
   "orgArchive",
   // Dev: support reports (0200).
   "supportReport",
+  "supportGrant",
 ] as const;
 
 export type FixtureKey = (typeof FIXTURE_KEYS)[number];
@@ -145,6 +146,7 @@ export async function seedTenant(
       "insert into support_reports (id, user_id, chat_id, message_id, description) values ($1, $2, $3, $4, $5)",
       [ids.supportReport, u, ids.chat, answerId, `${m} support report`],
     );
+    await run("insert into support_grants (id, user_id, chat_id) values ($1, $2, $3)", [ids.supportGrant, u, ids.chat]);
     await run(
       "insert into tabular_reviews (id, user_id, title, columns_config, document_ids) values ($1, $2, $3, '[]', $4)",
       [ids.review, u, `${m} review`, JSON.stringify([ids.document])],

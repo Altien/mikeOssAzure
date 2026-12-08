@@ -139,6 +139,11 @@ vi.mock("@/app/components/settings/CourtListenerConnector", () => ({
     },
 }));
 
+// Render nothing for the popup the key field carries.
+vi.mock("@/app/components/popups/MfaVerificationPopup", () => ({
+    MfaVerificationPopup: () => null,
+    needsMfaVerification: vi.fn(),
+}));
 
 function makeSummary(
     overrides: Partial<McpConnectorSummary> = {},

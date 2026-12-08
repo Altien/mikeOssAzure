@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const secrets = vi.hoisted(() => ({ values: new Map<string, string>() }));
 vi.mock("../envSecrets", () => ({
@@ -179,4 +179,31 @@ describe("organisation provider credentials", () => {
     await expect(memberApiKeysFor("gpt-6-luna", keys, { failOnPolicyChange: true }))
       .rejects.toThrow("Your organisation changed which models you can use with your key.");
   });
+});
+
+// Dev drift (sync-log: c7506bff): upstream's desktop-offering tests assume its
+// per-user key store (saveUserApiKey, environment keys in status). Dev's store
+// is organisation-managed (sync-log db8d42c3: personal DB writes are NOT
+// SUPPORTED), so only the offered guard itself is asserted here.
+describe("the Vercel AI Gateway (desktop offering)", () => {
+    afterEach(() => {
+        delete process.env.MIKE_DESKTOP_BACKEND;
+    });
+
+    it("is not offered on the desktop", async () => {
+        process.env.MIKE_DESKTOP_BACKEND = "1";
+
+        expect(normalizeApiKeyProvider("vercel")).toBeNull();
+        const status = await getUserApiKeyStatus("user-1", profilePreferenceDb() as never);
+        expect(status.providers).not.toContain("vercel");
+        expect(status.providers).toEqual(expect.arrayContaining(["openai", "openrouter", "bedrock"]));
+    });
+
+    it("stays offered on the web", async () => {
+        delete process.env.MIKE_DESKTOP_BACKEND;
+
+        expect(normalizeApiKeyProvider("vercel")).toBe("vercel");
+        const status = await getUserApiKeyStatus("user-1", profilePreferenceDb() as never);
+        expect(status).not.toHaveProperty("providers");
+    });
 });

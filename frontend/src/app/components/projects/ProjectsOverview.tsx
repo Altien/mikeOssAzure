@@ -51,8 +51,8 @@ import {
     RowActions,
 } from "@/app/components/shared/RowActions";
 import { PageHeader } from "@/app/components/shared/PageHeader";
-import { PageSheet } from "@/app/components/shared/PageSheet";
 import { PAGE_HEADER_TITLE_CLASS } from "@/app/components/shared/pageHeaderStyles";
+import { OpenPage } from "@/app/components/shared/PageSheet";
 import { TableLoadMoreRow } from "@/app/components/shared/TableLoadMoreRow";
 import {
     ClosedProjectSvgIcon,
@@ -654,7 +654,7 @@ export function ProjectsOverview() {
         ) : undefined;
 
     return (
-        <PageSheet>
+        <OpenPage>
             {/* Page header */}
             <PageHeader
                 loading={!showingExamples && loading}
@@ -1075,6 +1075,6 @@ export function ProjectsOverview() {
                 onCancel={() => setConfirmDeleteAllOpen(false)}
                 onConfirm={() => void handleDeleteSelected()}
             />
-        </PageSheet>
+        </OpenPage>
     );
 }

@@ -33,6 +33,10 @@ const mocks = vi.hoisted(() => ({
   enqueueStorageCleanup: vi.fn(),
   requestDocumentCleanupDelivery: vi.fn(),
   reportError: vi.fn((_error: unknown, _context?: unknown) => null),
+  setOperation: vi.fn(),
+  markStage: vi.fn(),
+  notifyUploadJobDueAt: vi.fn(),
+  maxUploadBytes: 100 * 1024 * 1024,
   countPagesWithoutText: vi.fn(async (_buf: ArrayBuffer): Promise<number | null> => null),
   createDocumentVersion: vi.fn(),
   updateDocumentVersion: vi.fn(),
@@ -81,6 +85,25 @@ vi.mock("../../../lib/convert", async (importOriginal) => {
   return { ...actual, officeFileToPdf: mocks.officeFileToPdf };
 });
 
+vi.mock("node:fs/promises", async (original) => {
+  const actual = await original<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    readFile: vi.fn(actual.readFile),
+    mkdir: vi.fn(actual.mkdir),
+    readdir: vi.fn(actual.readdir),
+  };
+});
+vi.mock("../uploads.manifest", async (original) => ({
+  ...(await original<typeof import("../uploads.manifest")>()),
+  get MAX_UPLOAD_SIZE_BYTES() { return mocks.maxUploadBytes; },
+}));
+
+vi.mock("../uploads.wake", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../uploads.wake")>()),
+  notifyUploadJobDueAt: mocks.notifyUploadJobDueAt,
+}));
+
 vi.mock("../../../lib/audit", () => ({ recordAudit: mocks.recordAudit }));
 vi.mock("../../../lib/dbq/enqueue", () => ({
   enqueueStorageCleanup: mocks.enqueueStorageCleanup,
@@ -99,8 +122,26 @@ import {
   processUploadJob,
   startUploadProcessingWorkers,
 } from "../uploads.processing";
+import { notifyUploadJobQueued } from "../uploads.wake";
 
 type QueryResult = { data?: unknown; error?: unknown };
+
+// The worker sweeps its temp directory before a claim, once a minute. Real
+// file I/O does not complete while fake time advances, so a worker test that
+// let it through would measure a claim loop stalled behind the sweep.
+async function withInstantTempSweep(body: () => Promise<void>): Promise<void> {
+  const actual = await vi.importActual<typeof import("node:fs/promises")>(
+    "node:fs/promises",
+  );
+  vi.mocked(mkdir).mockResolvedValue(undefined);
+  vi.mocked(readdir).mockResolvedValue([]);
+  try {
+    await body();
+  } finally {
+    vi.mocked(mkdir).mockImplementation(actual.mkdir);
+    vi.mocked(readdir).mockImplementation(actual.readdir as typeof readdir);
+  }
+}
 
 function fakeDb(singleResults: Record<string, QueryResult[]> = {}) {
   class Query {
@@ -352,6 +393,7 @@ describe("upload processing", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    mocks.maxUploadBytes = 100 * 1024 * 1024;
     processingTempRoot = await mkdtemp(join(tmpdir(), "mike-upload-test-"));
     process.env.UPLOAD_PROCESSING_TEMP_DIR = processingTempRoot;
     mocks.createFileReadStream.mockImplementation(() =>
@@ -1239,36 +1281,124 @@ describe("upload processing", () => {
     expect(await readdir(processingTempRoot)).toEqual([]);
   });
 
-  it("starts the configured number of claim loops with the per-user cap", async () => {
+  it("claims for the whole pool from one loop, with the per-user cap", async () => {
     vi.useFakeTimers();
     const db = fakeDb();
     db.rpc.mockResolvedValue({ data: null, error: null });
     mocks.createServerSupabase.mockReturnValue(db);
+    const claimCalls = () =>
+      db.rpc.mock.calls.filter(
+        ([name]) => name === "claim_upload_processing_job",
+      );
 
     const stop = startUploadProcessingWorkers({
       concurrency: 16,
       maxRunningPerUser: 4,
     });
     try {
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.waitFor(() => {
-        expect(
-          db.rpc.mock.calls.filter(
-            ([name]) => name === "claim_upload_processing_job",
-          ),
-        ).toHaveLength(16);
+      await withInstantTempSweep(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+        expect(claimCalls()).toHaveLength(1);
+        expect(claimCalls()[0]).toEqual([
+          "claim_upload_processing_job",
+          expect.objectContaining({ target_max_running_per_user: 4 }),
+        ]);
+        // Sixteen slots do not mean sixteen polls: the second claim is the
+        // idle loop's, a second later.
+        await vi.advanceTimersByTimeAsync(999);
+        expect(claimCalls()).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(claimCalls()).toHaveLength(2);
       });
-      const claimCalls = db.rpc.mock.calls.filter(
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("claims as soon as the API signals a queued job, not at the next idle poll", async () => {
+    vi.useFakeTimers();
+    const db = fakeDb();
+    db.rpc.mockResolvedValue({ data: null, error: null });
+    mocks.createServerSupabase.mockReturnValue(db);
+    const claims = () =>
+      db.rpc.mock.calls.filter(
         ([name]) => name === "claim_upload_processing_job",
-      );
-      expect(claimCalls).toEqual(
-        expect.arrayContaining([
-          [
-            "claim_upload_processing_job",
-            expect.objectContaining({ target_max_running_per_user: 4 }),
-          ],
-        ]),
-      );
+      ).length;
+
+    const stop = startUploadProcessingWorkers({
+      concurrency: 8,
+      maxRunningPerUser: 2,
+    });
+    try {
+      await withInstantTempSweep(async () => {
+        // Long idle: the loop is at its 15 s ceiling, and has just polled.
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        const before = claims();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(claims()).toBe(before);
+
+        notifyUploadJobQueued();
+        await vi.waitFor(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+          expect(claims()).toBe(before + 1);
+        });
+      });
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("polls an empty queue at a bounded rate however many jobs may run at once", async () => {
+    vi.useFakeTimers();
+    const db = fakeDb();
+    db.rpc.mockResolvedValue({ data: null, error: null });
+    mocks.createServerSupabase.mockReturnValue(db);
+
+    // The production default: 8 jobs at once, and nothing queued.
+    const stop = startUploadProcessingWorkers({
+      concurrency: 8,
+      maxRunningPerUser: 2,
+    });
+    try {
+      await withInstantTempSweep(async () => {
+        await vi.advanceTimersByTimeAsync(60 * 60_000);
+        const claims = db.rpc.mock.calls.filter(
+          ([name]) => name === "claim_upload_processing_job",
+        ).length;
+        // One claim per second per slot was 28,800 an hour (about 690,000
+        // requests a day against an idle database). One loop at the 15 s idle
+        // ceiling is 240, plus the few while it backs off.
+        expect(claims).toBeLessThanOrEqual(300);
+      });
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps polling every second in a standalone worker, which no API signal reaches", async () => {
+    vi.useFakeTimers();
+    const db = fakeDb();
+    db.rpc.mockResolvedValue({ data: null, error: null });
+    mocks.createServerSupabase.mockReturnValue(db);
+
+    const stop = startUploadProcessingWorkers({
+      concurrency: 8,
+      maxRunningPerUser: 2,
+      hearsQueueSignal: false,
+    });
+    try {
+      await withInstantTempSweep(async () => {
+        await vi.advanceTimersByTimeAsync(60 * 60_000);
+        const claims = db.rpc.mock.calls.filter(
+          ([name]) => name === "claim_upload_processing_job",
+        ).length;
+        // One loop at one claim a second, not one per slot.
+        expect(claims).toBeGreaterThanOrEqual(3_590);
+        expect(claims).toBeLessThanOrEqual(3_610);
+      });
     } finally {
       stop();
       vi.useRealTimers();
@@ -1309,46 +1439,50 @@ describe("upload processing", () => {
       maxRunningPerUser: 1,
     });
     try {
-      await vi.advanceTimersByTimeAsync(5 * 60_000);
-      // One report for the process, not one per tick per loop (~600).
-      expect(reports()).toHaveLength(1);
-      const [reported] = reports()[0];
-      expect(reported).toBeInstanceOf(Error);
-      expect(diagnosticErrorTags(reported).failure_code).toBe("PGRST202");
-      // The console copy carries the same object, so the bridge dedupes it.
-      const logged = consoleError.mock.calls.filter(
-        ([label]) => label === "[upload-worker] iteration failed",
-      );
-      expect(logged).toHaveLength(1);
-      expect((logged[0][1] as { error: unknown }).error).toBe(reported);
-      // Backed off to the 30 s ceiling instead of polling every second.
-      expect(claims()).toBeLessThan(40);
-      expect(consoleWarn).toHaveBeenCalledWith(
-        expect.stringMatching(/^\[upload-worker\] iteration still failing \(Error:PGRST202\)/),
-      );
+      await withInstantTempSweep(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        // One report for the process, not one per failed claim.
+        expect(reports()).toHaveLength(1);
+        const [reported] = reports()[0];
+        expect(reported).toBeInstanceOf(Error);
+        expect(diagnosticErrorTags(reported).failure_code).toBe("PGRST202");
+        // The console copy carries the same object, so the bridge dedupes it.
+        const logged = consoleError.mock.calls.filter(
+          ([label]) => label === "[upload-worker] iteration failed",
+        );
+        expect(logged).toHaveLength(1);
+        expect((logged[0][1] as { error: unknown }).error).toBe(reported);
+        // Backed off to the 30 s ceiling instead of polling every second.
+        expect(claims()).toBeLessThan(40);
+        expect(consoleWarn).toHaveBeenCalledWith(
+          expect.stringMatching(/^\[upload-worker\] iteration still failing \(Error:PGRST202\)/),
+        );
 
-      claimError = null;
-      await vi.advanceTimersByTimeAsync(31_000);
-      expect(consoleLog).toHaveBeenCalledWith(
-        expect.stringMatching(/^\[upload-worker\] iteration recovered after \d+ consecutive failure/),
-      );
+        claimError = null;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(consoleLog).toHaveBeenCalledWith(
+          expect.stringMatching(/^\[upload-worker\] iteration recovered after \d+ consecutive failure/),
+        );
 
-      // The same failure returning minutes after it was reported is a flap,
-      // not news: one event per class per window, however often it recurs.
-      claimError = missingRpc;
-      await vi.advanceTimersByTimeAsync(2_000);
-      expect(reports()).toHaveLength(1);
-      expect(consoleWarn).toHaveBeenCalledWith(
-        expect.stringMatching(/^\[upload-worker\] iteration failing again \(Error:PGRST202\)/),
-      );
+        // (16 s: a recovered loop may be up to its 15 s idle ceiling away
+        // from the next claim.)
+        // The same failure returning minutes after it was reported is a flap,
+        // not news: one event per class per window, however often it recurs.
+        claimError = missingRpc;
+        await vi.advanceTimersByTimeAsync(16_000);
+        expect(reports()).toHaveLength(1);
+        expect(consoleWarn).toHaveBeenCalledWith(
+          expect.stringMatching(/^\[upload-worker\] iteration failing again \(Error:PGRST202\)/),
+        );
 
-      // A different failure class is reported at once.
-      claimError = null;
-      await vi.advanceTimersByTimeAsync(31_000);
-      claimError = { ...missingRpc, code: "40P01", message: "deadlock detected" };
-      await vi.advanceTimersByTimeAsync(2_000);
-      expect(reports()).toHaveLength(2);
-      expect(diagnosticErrorTags(reports()[1][0]).failure_code).toBe("40P01");
+        // A different failure class is reported at once.
+        claimError = null;
+        await vi.advanceTimersByTimeAsync(31_000);
+        claimError = { ...missingRpc, code: "40P01", message: "deadlock detected" };
+        await vi.advanceTimersByTimeAsync(16_000);
+        expect(reports()).toHaveLength(2);
+        expect(diagnosticErrorTags(reports()[1][0]).failure_code).toBe("40P01");
+      });
     } finally {
       stop();
       vi.useRealTimers();

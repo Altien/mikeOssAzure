@@ -94,6 +94,12 @@ Every runtime tags events with `mike@<version>+<sha12>` (upstream #747,
 MIK-62): `/VERSION` is the product version, passed to the image builds as
 `MIKE_VERSION`, with the commit as `GIT_SHA`. `SENTRY_RELEASE` overrides it.
 A build without them is `mike@0.0.0…` and the backend warns in production.
+Since upstream 4cb9ff70 every build also resolves the parts itself
+(`packages/client/src/releaseName.cjs` `resolveBuildIdentity`: explicit
+`MIKE_VERSION`/`GIT_SHA`, else the checked-in `/VERSION` and the platform
+commit variable or the checkout's `HEAD`; the backend build stamps the
+result into `dist/build-identity.json`), so a build with no arguments still
+reports a real version; only a build that found neither is `mike@0.0.0`.
 The backend computes the release from its image environment and `GET /config`
 returns it as `sentryRelease`, so the bundled web app reports the same
 release. The Word add-in is a separate image, so it bakes

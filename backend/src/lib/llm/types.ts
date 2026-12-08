@@ -277,6 +277,26 @@ export type LlmFeature =
 
 export type StreamFollowUp = { instruction: string; tool: string };
 
+/** A one-shot completion: one prompt, the model's text back. */
+export type CompleteProviderParams = {
+    model: string;
+    systemPrompt?: string;
+    user: string;
+    maxTokens?: number;
+    abortSignal?: AbortSignal;
+    apiKeys?: UserApiKeys;
+    // Dev divergences carried from its pre-split providers.ts completeWithProvider.
+    prefixCache?: { length: number; key: string };
+    jsonSchema?: unknown;
+    reasoningEffort?: "none" | "low" | "high" | "max";
+    feature?: LlmFeature;
+    maxRetries?: number;
+    // The concrete event is usage.ts's LlmUsageEvent; typed as never here so
+    // llm/usage.ts need not import this module's types cycle-free (a handler
+    // for the concrete event is assignable to a never-parameter handler).
+    onUsage?: (event: never, recorded: boolean) => void;
+};
+
 export type StreamChatResult = {
     fullText: string;
 };

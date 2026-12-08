@@ -30,3 +30,12 @@ overrides:
   'follow-redirects@1.16.1': 1.16.2
   # GHSA-ghv9-86vm-4v8m (upstream 6cd38f6d): hold cross-spawn at the patched line.
   cross-spawn: ^7.1.2
+  # GHSA-37g9-w4hg-h9qr (ws), GHSA-hvp5-3mrg-q5hg (http-proxy-middleware) and
+  # tar advisories (upstream a17863e6): pinned to the versions upstream's npm
+  # lock chose, all within their dependents' ranges. tar 8 (the only fix for
+  # the remaining tar advisories) breaks teamsfx-core and is NOT taken.
+  'ws@7.5.13': 7.5.14
+  'ws@8.22.0': 8.23.1
+  'http-proxy-middleware@4.2.0': 4.2.2
+  'httpxy@0.5.5': 0.5.6
+  'tar@7.5.22': 7.5.24
