@@ -20,7 +20,7 @@
 # supply-chain hardening mechanism that replaces `npm ci --ignore-scripts`.
 
 # ── Frontend build ───────────────────────────────────────────────────────────
-FROM node:22-slim AS frontend-builder
+FROM node:22-trixie-slim AS frontend-builder
 # The stage mirrors the repository layout (/app/frontend beside
 # /app/packages): next.config.ts sets the Turbopack root to the parent of
 # frontend/ so the @mike/ui and @mike/client packages resolve (sync-log:
@@ -79,7 +79,7 @@ RUN case "$SENTRY_UPLOAD_ENABLED" in \
 # Result: /app/frontend/out — static HTML, JS, CSS, fonts.
 
 # ── Backend build ────────────────────────────────────────────────────────────
-FROM node:22-slim AS backend-builder
+FROM node:22-trixie-slim AS backend-builder
 WORKDIR /app
 RUN corepack enable
 
@@ -101,7 +101,7 @@ RUN pnpm run build
 # Result: /app/dist — compiled JS.
 
 # ── Runtime ──────────────────────────────────────────────────────────────────
-FROM node:22-slim AS runtime
+FROM node:22-trixie-slim AS runtime
 RUN corepack enable
 # Keep npm's bundled `tar` above the patched floor used by the migration job's
 # `npm run migrate` entrypoint (CVE-2026-59873). The floor moved to 7.5.19;

@@ -6,7 +6,7 @@
 # word-addin/ is read.
 # Azure's Word image keeps the shared packages and contracts at their workspace
 # paths while retaining the fork's pnpm installation and same-origin /api.
-FROM node:22-slim AS build
+FROM node:22-trixie-slim AS build
 WORKDIR /app/word-addin
 RUN corepack enable && corepack prepare pnpm@11.1.2 --activate
 COPY word-addin/package.json word-addin/pnpm-lock.yaml word-addin/pnpm-workspace.yaml ./
@@ -44,7 +44,11 @@ RUN case "$SENTRY_UPLOAD_ENABLED" in \
     esac; \
     pnpm build
 
-FROM node:22-slim
+FROM node:22-trixie-slim
+# The server runs on node alone; drop the base image's npm/npx/corepack so
+# their bundled dependencies (e.g. cross-spawn) are not shipped.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 WORKDIR /app
 COPY --from=build /app/word-addin/dist ./dist
 COPY --from=build /app/word-addin/server.mjs ./server.mjs
