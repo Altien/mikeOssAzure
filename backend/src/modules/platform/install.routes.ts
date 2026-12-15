@@ -37,6 +37,7 @@ import {
 import { evaluateManifest, findManifestItem } from "../../lib/install/manifest";
 import { requestModelRefresh } from "../models/models.service";
 import { reportError } from "../../lib/observability/sentry";
+import { readSentrySettings, saveSentrySettings, sentryDisabled, sentryProjects } from "../../lib/observability/sentrySettings";
 import {
     type EvaluatedItem,
     type FormField,
@@ -278,6 +279,9 @@ function describeAction(
     allItems: EvaluatedItem[],
 ): string {
     const fixedBy = item.fixedBy;
+    if (item.id === "sentry" && ctx.sessionSource !== "entra") {
+        return '<a class="btn" href="/install/auth/microsoft/start">Sign in with Microsoft to manage Sentry</a>';
+    }
     // Group items are picker-only. The picker requires a
     // Graph access token, which only Entra-source sessions have — a
     // bootstrap-source session won't be able to drive the picker. Show
@@ -429,7 +433,10 @@ const SECTION_ORDER: ManifestSection[] = [
     "Microsoft sign-in",
     "Access rules",
     "Cleanup",
+    "Optional",
 ];
+
+const sentryRestart = "Restart the backend and standalone worker revisions, then reload Mike and reopen the Word add-in after the one-minute browser cache expires. Existing sessions may continue reporting until then.";
 
 function renderItem(item: EvaluatedItem, ctx: InstallContext, allItems: EvaluatedItem[]): string {
     const { result } = item;
@@ -559,7 +566,7 @@ function renderChecklist(
   </form>
 </div>
 ${progressBanner}
-${savedItem ? `<div class="flash ok">Saved <code>${escape(savedItem.id)}</code> to Key Vault.${savedItem.requiresRevisionRestart === false ? "" : " A Container App revision restart is required for the new value to be picked up by the backend."}</div>` : ""}
+${savedItem ? `<div class="flash ok">Saved <code>${escape(savedItem.id)}</code> to Key Vault. ${savedItem.id === "sentry" ? sentryRestart : savedItem.requiresRevisionRestart === false ? "" : "A Container App revision restart is required for the new value to be picked up by the backend."}</div>` : ""}
 <div class="cta-row" style="margin: 0 0 1.5rem 0; padding: 0.7rem 1rem; background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; font-size: 0.9rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem;">
   <span>Want users to reach Mike on a friendly hostname like <code>mike.your-company.com</code>?</span>
   <a class="btn secondary" href="/install/custom-domain">Custom domain walkthrough →</a>
@@ -778,6 +785,32 @@ function renderField(f: FormField, rawExisting: string): string {
   ${input}
   ${hint}
   ${help}`;
+}
+
+async function renderSentryForm(item: ManifestItem, fields: FormField[], error: string | null): Promise<string> {
+    const settings = await readSentrySettings().catch(() => null);
+    const configured = fields.filter(f => sentryProjects.some(project => f.name === project && settings?.[project]));
+    const inputs = fields.map(f => renderField(f, f.name === "enabled" ? (settings?.enabled ? "On" : "Off") : "")).join("\n");
+    return pageShell("Mike — " + item.label, `
+<h1>${escape(item.label)}</h1>
+<p>When enabled, Mike sends filtered error details, stack frames, release information and diagnostic identifiers
+outside your Azure environment to the Sentry projects you choose. Sentry also receives network metadata such as the sender’s IP address.
+Mike filters document content, credentials and user identities before sending reports. Review your organisation’s data sharing policy before enabling this.</p>
+${sentryDisabled() ? '<div class="err">Reporting is blocked by SENTRY_DISABLED on this deployment.</div>' : ""}
+${!settings ? '<div class="err">Could not read the current settings. Saving replaces them.</div>' : ""}
+${configured.length ? `<p>Currently configured for ${configured.map(f => escape(f.label)).join(", ")}.</p>` : ""}
+<p>Use public HTTPS DSNs from your Sentry Cloud projects. The web and Word DSNs are visible to clients.
+Never paste an API token. Each save replaces the entire list and takes precedence over manual settings.
+Enter every DSN you want to use. Blank destinations stay off. Selecting Off clears all destinations in this form.</p>
+${error ? `<div class="err" role="alert">${escape(error)}</div>` : ""}
+<form class="inline" method="post" action="/install/items/sentry" autocomplete="off">
+${inputs}
+  <div style="display:flex; gap:0.5rem; margin-top:0.5rem;">
+    <button type="submit">Save to Key Vault</button>
+    <a class="btn secondary" href="/install">Cancel</a>
+  </div>
+</form>
+<div class="restart-warn">${sentryRestart} Application Insights is managed separately.</div>`);
 }
 
 async function renderItemForm(
@@ -1207,6 +1240,11 @@ installRouter.get("/items/:id", async (req: Request, res: Response) => {
         res.status(400);
         return void res.send(pageShell("Not an in-app form", `<h1>${escape(item.label)} is not edited via /install</h1><p>Use the <code>${escape(item.fixedBy.type === "external-script" ? item.fixedBy.scriptName : "auto")}</code> path instead.</p><p><a href="/install">Back</a></p>`));
     }
+    if (item.id === "sentry") {
+        res.set("Cache-Control", "no-store");
+        if (session.source !== "entra") return void res.status(403).send("Sign in with Microsoft to manage Sentry.");
+        return void res.send(await renderSentryForm(item, item.fixedBy.fields, null));
+    }
     res.send(await renderItemForm(item, item.fixedBy.fields, null, req));
 });
 
@@ -1325,6 +1363,22 @@ installRouter.post("/items/:id", async (req: Request, res: Response) => {
     }
     const fields = item.fixedBy.fields;
     const body = (req.body ?? {}) as Record<string, string>;
+    if (item.id === "sentry") {
+        res.set("Cache-Control", "no-store");
+        if (session.source !== "entra") return void res.status(403).send("Sign in with Microsoft to manage Sentry.");
+        const site = req.get("Sec-Fetch-Site");
+        if (site && site !== "same-origin") return void res.status(403).send("Save from the Mike installation page.");
+        try {
+            if (!await saveSentrySettings(body)) {
+                return void res.status(400).send(await renderSentryForm(item, fields,
+                    "Select Off or On. To enable reporting, enter at least one valid public Sentry Cloud DSN and check every populated field."));
+            }
+        } catch (error) {
+            reportError(error, { tags: { operation: "install.save_config" } });
+            return void res.status(500).send(await renderSentryForm(item, fields, "Could not save Sentry settings. Please try again."));
+        }
+        return void res.redirect(303, "/install?saved=sentry");
+    }
     const existing = await readCurrentValues(fields);
 
     for (const field of fields) {

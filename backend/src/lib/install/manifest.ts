@@ -3,6 +3,7 @@
 // and how the operator fixes it when the check fails (`fixedBy`).
 
 import { getConfig } from "../config";
+import { readSentrySettings, sentryDisabled } from "../observability/sentrySettings";
 import { isSecretNotFound } from "../secretNotFound";
 import {
     isValidManagedModelList,
@@ -777,6 +778,33 @@ const items: ManifestItem[] = [
         },
     },
 
+    {
+        id: "sentry",
+        label: "Error reporting (Sentry)",
+        section: "Optional",
+        required: false,
+        check: async () => {
+            if (sentryDisabled()) return { status: "info", detail: "Off by deployment policy (SENTRY_DISABLED)." };
+            try {
+                const settings = await readSentrySettings();
+                return settings.enabled
+                    ? { status: "pass", detail: "Configured to send diagnostic reports to your Sentry projects." }
+                    : { status: "info", detail: "Off. No Sentry projects configured." };
+            } catch {
+                return { status: "fail", detail: "Could not verify Sentry settings in Key Vault." };
+            }
+        },
+        fixedBy: {
+            type: "in-app-form",
+            submitTo: "kv",
+            fields: [
+                { name: "enabled", label: "Enable Sentry", type: "text", options: ["Off", "On"], required: true },
+                { name: "backend", label: "Backend and worker DSN", type: "password" },
+                { name: "frontend", label: "Web frontend DSN", type: "password" },
+                { name: "word", label: "Word add-in DSN", type: "password" },
+            ],
+        },
+    },
     {
         id: "app-insights-connection",
         label: "Application Insights (telemetry / monitoring)",

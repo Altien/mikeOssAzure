@@ -26,7 +26,8 @@
 // operator rotates a value.
 
 import { Router } from "express";
-import { getConfig, getKeyVaultConfig } from "../../lib/config";
+import { getConfig } from "../../lib/config";
+import { runtimeSentrySettings } from "../../lib/observability/sentrySettings";
 import { controlPlaneUrl } from "../../lib/controlPlaneUrl";
 import { getTenancyMode } from "../../lib/tenancyMode";
 import { entraOAuthConfiguration } from "../../lib/auth/entraConfiguration";
@@ -42,10 +43,7 @@ configRouter.get("/", async (_req, res) => {
     let tenancyMode;
     try { tenancyMode = await getTenancyMode(); }
     catch { res.status(503).json({ detail: "Runtime configuration is unavailable" }); return; }
-    const [frontendTelemetryDsn, wordTelemetryDsn] = await Promise.all([
-        getKeyVaultConfig("sentry-frontend-dsn").catch(() => ""),
-        getKeyVaultConfig("sentry-word-dsn").catch(() => ""),
-    ]);
+    const telemetry = await runtimeSentrySettings(["frontend", "word"]);
     const provider = (process.env.AUTH_PROVIDER ?? "supabase").toLowerCase();
     const authProvider =
         provider === "entra" || provider === "local" ? provider : "supabase";
@@ -106,8 +104,8 @@ configRouter.get("/", async (_req, res) => {
         entra: { tenantId, clientId, apiScope, ...(authority ? { authority } : {}) },
         backendOrigin,
         frontendOrigin: process.env.FRONTEND_URL || "",
-        sentryDsn: frontendTelemetryDsn || process.env.SENTRY_FRONTEND_DSN || "",
-        wordSentryDsn: wordTelemetryDsn || process.env.SENTRY_WORD_DSN || "",
+        sentryDsn: telemetry.frontend,
+        wordSentryDsn: telemetry.word,
         // The web bundle ships inside this image, so the backend's release
         // (mike@<version>+<sha12>, sync-log: 3bcac35a) is the bundle's too.
         sentryRelease,
