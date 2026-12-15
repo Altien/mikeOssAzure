@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -20,7 +21,7 @@ function runScenario(
             process.execPath,
             [
                 "--import",
-                path.join(backendRoot, "node_modules/tsx/dist/loader.mjs"),
+                pathToFileURL(path.join(backendRoot, "node_modules/tsx/dist/loader.mjs")).href,
                 fixture,
                 name,
             ],
