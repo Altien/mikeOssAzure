@@ -363,7 +363,70 @@ memory/time limits; there is no separate ZIP preflight.
 
 The deadline covers parsing, not storage/database I/O. No new migration is
 needed beyond #721's `0173_document_text_failed_jobs.sql`.
-`EXTRACTION_ISOLATION=off` bypasses subprocess protection for tests/emergencies.
+`EXTRACTION_ISOLATION=off` is for local testing only. The packaged image rejects this setting.
+
+### Document isolation in the Azure image
+
+Keep `MIKE_REQUIRE_CONVERSION_JAIL=1`. The image launches both the parser
+and LibreOffice through `mike-no-network`, a Linux seccomp filter that
+allows local Unix sockets for IPC and denies creation of network sockets.
+Child environments omit Azure identity variables. The filter must install
+successfully before the child can start. This restricts the subprocesses.
+The API and queue worker themselves still have their assigned Azure identity.
+
+The jail needs real Linux null and random devices. Builders that cannot
+create them defer creation to first use. If neither step can create them,
+if chroot is denied or if the configured user is invalid, conversion fails.
+Before rolling out, check a benign Office-to-PDF conversion and text extraction
+on the target platform. A successful API health check alone is insufficient.
+Do not disable isolation to recover missing renditions.
+
+### The parser's own user
+
+The parser runs files from users and the web through PDF, Office and
+LibreOffice code. Its environment is emptied, but on Linux a process can read
+the environment of any process running as the same user from
+`/proc/<pid>/environ`, so a parser running as the backend's user could read
+the backend's secrets. `EXTRACTION_USER_ID` names the numeric user (and group)
+id the parser runs as instead; it owns only its scratch directory.
+
+| Deployment | What to do |
+| --- | --- |
+| Azure backend and worker image | Nothing. The image runs the backend as root, creates `mike-parser` (10001) and sets `EXTRACTION_USER_ID=10001`. |
+| Your own image or a Linux host, backend as root | Create an unprivileged user and group with the same id, and set `EXTRACTION_USER_ID` to it. |
+| Backend not running as root | Leave it unset: only root can start a process as another user, so extraction fails when it is set. Use the packaged image for production. |
+
+The backend and worker log a warning at startup when the parser would run as
+root, when `EXTRACTION_USER_ID` is not a numeric id other than 0, and when it
+is set but the backend is not root.
+
+LibreOffice conversions follow the same rule wherever they start (upload
+processing, previews, generated files). `soffice` gets an environment built
+from a short allowlist with no application variable in it, runs as the parser
+user when the backend is root, uses a throwaway profile that refuses linked
+content, macros and HTTP(S), and works in a scratch directory that is removed
+afterwards. The backend reads what a file is from its bytes and names the
+importer; a file that is not Word, PowerPoint or RTF is not given to
+LibreOffice, so it is stored without a PDF rendition. Word and PowerPoint
+files of every generation back to Word 2 and PowerPoint 4 are recognised.
+A web page, plain text, Word 2003 XML or OpenDocument file saved under a
+`.doc` or `.ppt` name is not, and gets no rendition.
+
+A document can still make LibreOffice open a local file, so the backend image
+also confines it. `SOFFICE_JAIL_DIR` (set by the image to
+`/opt/mike-soffice-jail`) names a directory holding hard links to the system
+files LibreOffice needs and nothing of the application's; each conversion
+runs under `chroot` in it, with its scratch directory in the jail's `/tmp`.
+Inside, there is no `/proc`, no application directory, no mounted secret, and
+no way to list other conversions' scratch directories. With a jail, legacy
+`.doc` and `.ppt` files are converted by the backend and their PDF is read by
+the parser, because the parser's user cannot use `chroot`.
+
+| Deployment | LibreOffice is confined |
+| --- | --- |
+| Backend Docker image, backend as root | Yes, if the host permits `chroot` (the `CAP_SYS_CHROOT` capability, which Docker grants by default). Without this capability conversion fails closed. |
+| Backend Docker image, backend not root | Conversion is refused when confinement is configured. |
+| Your own image or host | No, unless you build a jail the same way (`Dockerfile`) and set `SOFFICE_JAIL_DIR`. |
 
 ## Durable background work
 

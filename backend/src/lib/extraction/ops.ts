@@ -5,7 +5,7 @@
 import { validateDocxPackage } from "../docxpackagevalidation";
 import { extractDocxBodyText } from "../docxTrackedChanges";
 import { extractPresentationText } from "../officeText";
-import { extractLegacyOfficeText, extractPdfTextForModel } from "../pdfText";
+import { extractLegacyOfficeText, extractPdfText, extractPdfTextForModel } from "../pdfText";
 import { spreadsheetToLLMText } from "../spreadsheet";
 import { extractDocumentMarkdown } from "./documentMarkdown";
 import { extractDocumentText } from "./documentText";
@@ -36,6 +36,9 @@ export const EXTRACTION_OPS = {
   legacyOfficeText: (bytes: ArrayBuffer) => extractLegacyOfficeText(bytes),
   // Dev text documents retain direct UTF-8 decoding inside the same bounded child.
   plainText: (bytes: ArrayBuffer) => new TextDecoder().decode(bytes),
+  // legacyOfficeText's second half, for a PDF the backend converted itself
+  // (isolated.ts: LibreOffice in its jail is started by the backend).
+  pdfText: (bytes: ArrayBuffer) => extractPdfText(bytes),
   rawText: (bytes: ArrayBuffer) => mammothRawText(bytes),
 };
 
