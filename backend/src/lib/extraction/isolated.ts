@@ -9,7 +9,7 @@ import type { ExtractionOp, ExtractionOps } from "./ops";
 import { EXTRACTION_MAX_BYTES, ExtractionBusyError, ExtractionLimitError, extractionIsolated, extractionLauncher, extractionMemoryMb, extractionRequiresJail, extractionTimeoutMs, extractionUserId, packagedExtractionConfigurationError } from "./limits";
 import { asExtractionFailure, extractionFailureFromWire, type ExtractionFailureWire } from "./failure";
 import { AppError } from "../appError";
-import { ConversionError, docxToPdf, sofficeJail } from "../convert";
+import { ConversionError, docxToPdf, remoteConversionEnabled, sofficeJail } from "../convert";
 import { requiresLibreOfficeTextExtraction } from "../documentTypes";
 
 export { EXTRACTION_MAX_BYTES, ExtractionBusyError, ExtractionLimitError } from "./limits";
@@ -185,7 +185,7 @@ async function extractInChild<K extends ExtractionOp>(op: K, bytes: ArrayBuffer,
   // is a jail the backend converts a legacy file itself and the parser reads
   // the PDF: the same two steps the parser would have taken.
   const legacy = legacyConversion(op, options.fileType);
-  if (legacy && (await sofficeJail())) {
+  if (legacy && (remoteConversionEnabled() || await sofficeJail())) {
     // The parser's deadline and memory limit cover both steps, as they did
     // when the parser ran LibreOffice itself.
     const timeoutMs = extractionTimeoutMs();

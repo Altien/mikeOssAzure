@@ -1,12 +1,18 @@
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 
 import { AppError } from "./appError";
+import { CONVERSION_DOCUMENT_BYTES, ConversionError, type ConversionLimits } from "./conversionTransport";
 import { extractionUserId } from "./extraction/limits";
+import { remoteBufferToPdf, remoteConversionEnabled, remoteFileToPdf } from "./remoteConversion";
 import { uploadConversionTimeoutMs } from "./runtimeConfig";
+
+export { ConversionError, remoteConversionEnabled, type ConversionLimits };
 
 let _sofficeBinaryPaths: string[] | null = null;
 
@@ -20,24 +26,6 @@ const CONVERTER_UNAVAILABLE_MESSAGE =
   "(the backend Docker image and backend/nixpacks.toml include it) or set " +
   "SOFFICE_BINARY_PATH or LIBREOFFICE_BINARY_PATH to the soffice " +
   "executable, then restart the backend and worker.";
-
-/** Keep legacy consumer codes derived from the more precise diagnostic kind. */
-const CONVERSION_CODES = {
-  "conversion.unavailable": "conversion_unavailable",
-  "conversion.timeout": "conversion_timeout",
-  "conversion.failed": "conversion_failed",
-  "conversion.no_output": "conversion_failed",
-} as const;
-type ConversionKind = keyof typeof CONVERSION_CODES;
-
-export class ConversionError extends AppError {
-  readonly code: (typeof CONVERSION_CODES)[ConversionKind];
-
-  constructor(kind: ConversionKind, message: string, options?: { cause?: unknown }) {
-    super(kind, message, options);
-    this.code = CONVERSION_CODES[kind];
-  }
-}
 
 /**
  * No usable LibreOffice. Discovered up front (no binary passed the access
@@ -199,15 +187,6 @@ const JAIL_PROGRAM_DIRECTORY = "/usr/lib/libreoffice/program";
 const JAIL_BINARY = `${JAIL_PROGRAM_DIRECTORY}/soffice.bin`;
 // soffice.bin asks to be started again after it first writes its profile.
 const SOFFICE_RESTART_EXIT_CODE = 81;
-
-/** A caller's own bounds on one conversion, in place of the upload defaults. */
-export type ConversionLimits = {
-  signal?: AbortSignal;
-  /** For the whole conversion. Default: UPLOAD_CONVERT_TIMEOUT_MS. */
-  timeoutMs?: number;
-  /** LibreOffice's memory, enforced by prlimit on Linux. Default: no limit. */
-  memoryMb?: number;
-};
 
 // Some container builders cannot create device nodes. Only the two Linux
 // character devices required by LibreOffice are permitted. A concurrent
@@ -426,7 +405,7 @@ async function runSoffice<T>(
   source: { bytes: Buffer } | { path: string },
   fileName: string,
   format: string,
-  collect: (convertedPath: string) => Promise<T>,
+  collect: (converted: FileHandle) => Promise<T>,
   limits: ConversionLimits = {},
 ): Promise<T> {
   const binary = resolveSofficeBinaryPaths()[0];
@@ -440,12 +419,17 @@ async function runSoffice<T>(
       args = [command, ...args];
       command = "/usr/local/bin/mike-no-network";
     }
-    if (limits.memoryMb === undefined || process.platform !== "linux") return [command, args];
-    // The parser child's own bounds (extraction/isolated.ts): data, and an
-    // address space with room for mapped code.
-    const bytes = limits.memoryMb * 1024 * 1024;
-    const addressBytes = bytes + 1024 ** 3;
-    return ["prlimit", [`--data=${bytes}:${bytes}`, `--as=${addressBytes}:${addressBytes}`, "--core=0:0", "--", command, ...args]];
+    if (process.platform !== "linux" || (limits.memoryMb === undefined && limits.maxOutputBytes === undefined)) return [command, args];
+    const bounds: string[] = [];
+    if (limits.memoryMb !== undefined) {
+      // Match the parser child's data budget, with room to map code.
+      const bytes = limits.memoryMb * 1024 * 1024;
+      const addressBytes = bytes + 1024 ** 3;
+      bounds.push(`--data=${bytes}:${bytes}`, `--as=${addressBytes}:${addressBytes}`);
+    }
+    if (limits.maxOutputBytes !== undefined) bounds.push(`--fsize=${limits.maxOutputBytes}:${limits.maxOutputBytes}`);
+    bounds.push("--core=0:0");
+    return ["prlimit", [...bounds, "--", command, ...args]];
   };
   // Avoid glibc arena reservations exhausting the address space at low use.
   const limitEnvironment = limits.memoryMb === undefined ? {} : { MALLOC_ARENA_MAX: "2" };
@@ -460,8 +444,16 @@ async function runSoffice<T>(
     const profile = path.join(scratch, "profile");
     const profileUser = path.join(profile, "user");
     const work = path.join(scratch, "work");
+    const temporary = jail ? path.join(scratch, "temp") : scratch;
     await fs.promises.mkdir(profileUser, { recursive: true });
     await fs.promises.mkdir(work);
+    if (jail) {
+      await fs.promises.mkdir(temporary);
+      // Keep the output directory anchored by a root-owned parent. The
+      // converter can create files in work but cannot replace work itself.
+      await fs.promises.chmod(scratch, 0o711);
+      await fs.promises.chmod(work, 0o1777);
+    }
     const registry = path.join(profileUser, "registrymodifications.xcu");
     await fs.promises.writeFile(registry, sofficeRegistryModifications());
     const inputPath = path.join(work, path.basename(fileName));
@@ -480,7 +472,9 @@ async function runSoffice<T>(
 
     const userId = sofficeUserId();
     if (userId !== null) {
-      for (const owned of [scratch, profile, profileUser, registry, work, inputPath]) {
+      const ownedPaths = [profile, profileUser, registry, inputPath, temporary];
+      if (!jail) ownedPaths.push(work);
+      for (const owned of ownedPaths) {
         await fs.promises.chown(owned, userId, userId);
       }
     }
@@ -490,7 +484,7 @@ async function runSoffice<T>(
     // that by killing the parser's group, which LibreOffice has to stay in.
     const ownProcessGroup =
       process.platform !== "win32" && process.env.MIKE_EXTRACTION_PARSER !== "1";
-    const attempt = async (importFilter: string): Promise<string> => {
+    const attempt = async (importFilter: string): Promise<FileHandle> => {
       let stderr = "";
       const sofficeArguments = [
         `-env:UserInstallation=${pathToFileURL(seen(profile)).href}`,
@@ -516,7 +510,7 @@ async function runSoffice<T>(
                 cwd: "/",
                 detached: ownProcessGroup,
                 env: {
-                  ...sofficeEnvironment(seen(scratch)),
+                  ...sofficeEnvironment(seen(temporary)),
                   ...limitEnvironment,
                   LD_LIBRARY_PATH: JAIL_PROGRAM_DIRECTORY,
                 },
@@ -598,7 +592,10 @@ async function runSoffice<T>(
         `${path.parse(inputPath).name}.${format}`,
       );
       try {
-        await fs.promises.access(convertedPath, fs.constants.R_OK);
+        return await fs.promises.open(
+          convertedPath,
+          fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
+        );
       } catch (error) {
         // soffice exits 0 without writing anything when it cannot load the
         // source ("Error: source file could not be loaded" on stderr). That is a
@@ -611,13 +608,21 @@ async function runSoffice<T>(
           { cause: error },
         );
       }
-      return convertedPath;
     };
 
     const filters = importFilters(kinds);
     for (const [index, importFilter] of filters.entries()) {
       try {
-        return await collect(await attempt(importFilter));
+        const converted = await attempt(importFilter);
+        try {
+          const stat = await converted.stat();
+          if (!stat.isFile() || (jail && stat.nlink !== 1) || stat.size > (limits.maxOutputBytes ?? CONVERSION_DOCUMENT_BYTES)) {
+            throw new ConversionError("conversion.failed", "LibreOffice produced an invalid or oversized output file");
+          }
+          return await collect(converted);
+        } finally {
+          await converted.close();
+        }
       } catch (error) {
         // This importer could not load it: try the next the file could be for.
         // LibreOffice says so by exiting cleanly without a file, or, in later
@@ -669,7 +674,7 @@ function convertBuffer(
     { bytes: buffer },
     fileName,
     format,
-    (converted) => fs.promises.readFile(converted),
+    (converted) => converted.readFile(),
     limits,
   );
 }
@@ -784,6 +789,7 @@ export async function normalizeDocxZipPaths(buffer: Buffer): Promise<Buffer> {
  */
 export async function docxToPdf(buffer: Buffer, limits?: ConversionLimits): Promise<Buffer> {
   const normalized = await normalizeDocxZipPaths(buffer);
+  if (remoteConversionEnabled()) return remoteBufferToPdf(normalized, limits);
   return convertBuffer(normalized, "source", "pdf", limits);
 }
 
@@ -795,7 +801,17 @@ export async function docxToPdf(buffer: Buffer, limits?: ConversionLimits): Prom
 export async function officeFileToPdf(
   inputPath: string,
   outputDirectory: string,
+  limits?: ConversionLimits,
 ): Promise<string> {
+  if (!remoteConversionEnabled()) return localOfficeFileToPdf(inputPath, outputDirectory, limits);
+  await fs.promises.mkdir(outputDirectory, { recursive: true });
+  const outputPath = path.join(outputDirectory, `${path.parse(inputPath).name}.pdf`);
+  await remoteFileToPdf(inputPath, outputPath, limits);
+  return outputPath;
+}
+
+/** Direct entry point for the isolated conversion service. */
+export async function localOfficeFileToPdf(inputPath: string, outputDirectory: string, limits?: ConversionLimits): Promise<string> {
   await fs.promises.mkdir(outputDirectory, { recursive: true });
   const outputPath = path.join(
     outputDirectory,
@@ -805,7 +821,8 @@ export async function officeFileToPdf(
     { path: inputPath },
     path.basename(inputPath),
     "pdf",
-    (converted) => fs.promises.copyFile(converted, outputPath),
+    (converted) => pipeline(converted.createReadStream({ autoClose: false }), fs.createWriteStream(outputPath), { signal: limits?.signal }),
+    limits,
   );
   return outputPath;
 }

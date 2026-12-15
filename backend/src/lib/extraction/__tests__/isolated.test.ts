@@ -212,6 +212,8 @@ describe("runIsolatedExtraction", () => {
 
   it.skipIf(process.platform !== "linux")("starts the packaged parser through the network-denial launcher", async () => {
     vi.stubEnv("SOFFICE_JAIL_DIR", "/jail");
+    vi.stubEnv("MIKE_CONVERTER_TOKEN", "test-only");
+    vi.stubEnv("MIKE_CONVERTER_URL", "https://converter.internal");
     vi.stubEnv("MIKE_REQUIRE_CONVERSION_JAIL", "1");
     vi.stubEnv("EXTRACTION_USER_ID", "10001");
     const getuid = vi.spyOn(process, "getuid").mockReturnValue(0);
@@ -225,6 +227,8 @@ describe("runIsolatedExtraction", () => {
       const env = vi.mocked(spawn).mock.calls.at(-1)?.[2]?.env;
       expect(env?.MIKE_REQUIRE_CONVERSION_JAIL).toBe("1");
       expect(env).not.toHaveProperty("SOFFICE_JAIL_DIR");
+      expect(env).not.toHaveProperty("MIKE_CONVERTER_TOKEN");
+      expect(env).not.toHaveProperty("MIKE_CONVERTER_URL");
     } finally {
       getuid.mockRestore();
     }
@@ -232,9 +236,13 @@ describe("runIsolatedExtraction", () => {
 
   // The parser's user cannot confine LibreOffice, so where there is a jail the
   // backend converts a legacy file and the parser only reads the PDF.
-  it("converts a legacy file in the backend when LibreOffice has a jail", async () => {
+  it.each([false, true])("converts legacy files outside the parser (remote=%s)", async (remote) => {
+    if (remote) {
+      vi.stubEnv("MIKE_CONVERTER_URL", "https://converter.internal");
+      vi.stubEnv("MIKE_CONVERTER_TOKEN", "a".repeat(48));
+    }
     const convert = await import("../../convert.js");
-    vi.mocked(convert.sofficeJail).mockResolvedValue("/jail");
+    vi.mocked(convert.sofficeJail).mockResolvedValue(remote ? null : "/jail");
     vi.mocked(convert.docxToPdf).mockImplementation(async () => Buffer.from(onePagePdf()));
     try {
       const legacy = async () => Uint8Array.from(Buffer.from("legacy bytes")).buffer;
