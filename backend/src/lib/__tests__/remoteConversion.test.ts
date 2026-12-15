@@ -72,6 +72,10 @@ describe("remote document conversion", () => {
       expect(await readFile(output)).toEqual(pdf);
       expect(convert).toHaveBeenCalledTimes(2);
       expect(convert.mock.calls[0][2]).toMatchObject({ memoryMb: 512, timeoutMs: 10_000 });
+      // The server above requires a valid length on the wire for both paths.
+      // Only a streamed request needs a manually supplied length.
+      expect(new Headers(fetchMock.mock.calls[0][1]?.headers).has("content-length")).toBe(false);
+      expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get("content-length")).toBe(String(source.length));
       expect(fetchMock.mock.calls[1][1]).toHaveProperty("duplex", "half");
     } finally {
       const closed = once(server, "close");

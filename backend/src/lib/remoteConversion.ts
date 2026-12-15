@@ -46,7 +46,9 @@ async function requestConversion(
   const headers = {
     authorization: `Bearer ${token}`,
     "content-type": "application/octet-stream",
-    "content-length": String(size),
+    // Node fetch sets the length for buffers. Supplying it again can produce
+    // a duplicate header with the app's Undici dispatcher. Streams need it.
+    ...(sourceStream ? { "content-length": String(size) } : {}),
     [CONVERSION_TIMEOUT_HEADER]: String(timeoutMs),
     ...(limits.memoryMb === undefined ? {} : { [CONVERSION_MEMORY_HEADER]: String(limits.memoryMb) }),
   };
