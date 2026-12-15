@@ -87,6 +87,11 @@ must not appear in a provider configuration.
 The provider redirect URI must match byte-for-byte. Some providers impose
 additional requirements; Slack requires HTTPS.
 
+The callback relays the provider's answer to
+`/api/user/mcp-connectors/oauth/finish` on the configured public API origin.
+The static app and API share that origin. Only the signed-in user who started
+the flow can complete it.
+
 ## Slack
 
 Slack's hosted endpoint is `https://mcp.slack.com/mcp`. Slack does not support
@@ -123,8 +128,14 @@ remove the corresponding user scopes from the app manifest.
 
 ## Google-hosted MCP servers
 
-Google-hosted MCP servers under `*.googleapis.com` also require a
-pre-configured OAuth client.
+Google-hosted MCP servers also require a pre-configured OAuth client. Mike
+uses that client only for the Google MCP hosts it lists in
+`backend/src/lib/mcp/providers.ts` (`drivemcp`, `gmailmcp`, `calendarmcp`,
+`chatmcp` and `bigquery` on `googleapis.com`), and only when the server's
+OAuth discovery names Google's own authorization server and token endpoint.
+Any other URL, including other `googleapis.com` hosts, is treated as a generic
+MCP server and never receives the operator's client. The same applies to Slack
+(`mcp.slack.com` only).
 
 1. In Google Cloud Console, create an OAuth client under **APIs & Services >
    Credentials > Create credentials > OAuth client ID > Web application**.
