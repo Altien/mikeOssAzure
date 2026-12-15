@@ -2,6 +2,7 @@
 import { enqueueDbJob } from "../../lib/dbq/enqueue";
 import { type ConversionJobData } from "../../lib/queue/conversionQueue";
 import { downloadFile, uploadFile } from "../../lib/storage";
+import { shouldPrecomputePdf } from "../../lib/documentTypes";
 import { docxToPdf, convertedPdfKey } from "../../lib/convert";
 import { markStage, reportError, setOperation } from "../../lib/observability/sentry";
 import { createServerSupabase, type Db } from "../../lib/supabase";
@@ -12,7 +13,7 @@ import { safeError } from "../../lib/safeError";
 import { log } from "../../lib/log";
 
 /**
- * Convert one uploaded DOCX/DOC to PDF and finalize the document.
+ * Convert a legacy Office file to PDF and finalize the document.
  *
  * Extracted from the worker callback so it can be unit-tested with injected
  * deps. Mirrors the synchronous upload path's semantics: a *conversion*
@@ -36,6 +37,12 @@ export async function runConversionJob(
     setOperation("documents.convert");
     const { documentId, versionId, userId, storagePath } = data;
     const finalize = data.finalizeDocumentStatus !== false;
+    // Jobs queued before the upgrade may still target a modern Office file.
+    // Release any initial upload waiting for this job without reading its bytes.
+    if (!shouldPrecomputePdf(data.fileType)) {
+        if (finalize) await finalizeDocument(db, documentId);
+        return;
+    }
     const conversionLog = { documentId, versionId, finalize, pdfBytes: null, errorCategory: null };
     rootLog().debug("conversion.job", { ...conversionLog, outcome: "start" });
 
@@ -50,7 +57,7 @@ export async function runConversionJob(
     let pdfBuf: Buffer | null = null;
     try {
         markStage("docx-to-pdf");
-        pdfBuf = await docxToPdf(Buffer.from(original));
+        pdfBuf = await docxToPdf(Buffer.from(original), { legacyOnly: true });
         rootLog().debug("conversion.job", { ...conversionLog, outcome: "converted", pdfBytes: pdfBuf.byteLength });
     } catch (err) {
         rootLog().debug("conversion.job", { ...conversionLog, outcome: "convert_failed", errorCategory: safeError(err).category });
@@ -111,21 +118,17 @@ export async function runConversionJob(
 
     // Only the initial-upload flow (finalize) has a document parked
     // "processing" waiting on this job.
-    if (finalize) {
-        const { error } = await db
-            .from("documents")
-            .update({
-                status: "ready",
-                updated_at: new Date().toISOString(),
-            })
-            .eq("id", documentId);
-        if (error)
-            throw new Error(
-                `[conversion-worker] document finalize failed: ${error.message}`,
-            );
-    }
+    if (finalize) await finalizeDocument(db, documentId);
     if (pdfBuf)
         log.info("conversion-worker", "converted", { documentId, versionId });
+}
+
+async function finalizeDocument(db: Db, documentId: string) {
+    const { error } = await db
+        .from("documents")
+        .update({ status: "ready", updated_at: new Date().toISOString() })
+        .eq("id", documentId);
+    if (error) throw new Error(`[conversion-worker] document finalize failed: ${error.message}`);
 }
 
 /**

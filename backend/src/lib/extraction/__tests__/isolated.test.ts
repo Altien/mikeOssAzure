@@ -251,7 +251,7 @@ describe("runIsolatedExtraction", () => {
       await expect(runIsolatedExtraction("documentMarkdown", legacy, { fileType: "doc" })).resolves.toContain("24CV-1234");
       expect(convert.docxToPdf).toHaveBeenCalledTimes(3);
       // Under the parser's own deadline and memory limit, not the upload's.
-      expect(vi.mocked(convert.docxToPdf).mock.calls[0][1]).toEqual({ timeoutMs: extractionTimeoutMs(), memoryMb: extractionMemoryMb() });
+      expect(vi.mocked(convert.docxToPdf).mock.calls[0][1]).toEqual({ legacyOnly: true, timeoutMs: extractionTimeoutMs(), memoryMb: extractionMemoryMb() });
       // A file the parser reads itself is not converted.
       await expect(runIsolatedExtraction("pdfForModel", async () => onePagePdf())).resolves.toContain("24CV-1234");
       expect(convert.docxToPdf).toHaveBeenCalledTimes(3);

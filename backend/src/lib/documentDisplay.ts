@@ -3,6 +3,7 @@ import { docxToPdf } from "./convert";
 import {
   contentTypeForDocumentType,
   shouldConvertToPdf,
+  shouldPrecomputePdf,
 } from "./documentTypes";
 import { buildContentDisposition, downloadFile, downloadFileIfAvailable } from "./storage";
 
@@ -11,6 +12,8 @@ export interface DocumentDisplaySource {
   fileType?: string | null;
   storagePath: string;
   pdfStoragePath?: string | null;
+  /** Native DOCX viewers need the original package even if a PDF exists. */
+  nativeDocx?: boolean;
 }
 
 export interface DocumentDisplayPayload {
@@ -43,8 +46,11 @@ export async function prepareDocumentDisplay(source: {
 }): Promise<DocumentDisplayPayload> {
   const fileType = normalizedFileType(source);
   if (shouldConvertToPdf(fileType)) {
+    const original = toBuffer(source.sourceBytes);
     return {
-      bytes: await docxToPdf(toBuffer(source.sourceBytes)),
+      bytes: shouldPrecomputePdf(fileType)
+        ? await docxToPdf(original, { legacyOnly: true })
+        : await docxToPdf(original),
       contentType: "application/pdf",
       filename: pdfFilename(source.filename),
     };
@@ -63,14 +69,21 @@ function pdfFilename(filename: string): string {
 
 /**
  * Resolve the bytes and response metadata used by every document-like preview.
- * Word and presentation files always become PDF, using a stored rendition when
- * available and LibreOffice as the fallback. PDFs and spreadsheets are served
- * unchanged.
+ * Explicit PDF previews use a stored rendition when available and convert
+ * on demand otherwise. Native viewers always receive the original bytes.
  */
 export async function loadDocumentDisplay(
   source: DocumentDisplaySource,
 ): Promise<DocumentDisplayPayload | null> {
   const fileType = normalizedFileType(source);
+  if (source.nativeDocx && fileType === "docx") {
+    const bytes = await downloadFile(source.storagePath);
+    return bytes ? {
+      bytes: toBuffer(bytes),
+      contentType: contentTypeForDocumentType(fileType),
+      filename: source.filename,
+    } : null;
+  }
   const convertToPdf = shouldConvertToPdf(fileType);
 
   if (convertToPdf) {

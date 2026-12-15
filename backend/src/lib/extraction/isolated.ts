@@ -193,6 +193,7 @@ async function extractInChild<K extends ExtractionOp>(op: K, bytes: ArrayBuffer,
     let pdf: Buffer;
     try {
       pdf = await docxToPdf(Buffer.from(bytes), {
+        legacyOnly: true,
         timeoutMs,
         memoryMb: extractionMemoryMb(),
         ...(options.signal ? { signal: options.signal } : {}),

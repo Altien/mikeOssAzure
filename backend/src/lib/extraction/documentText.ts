@@ -10,7 +10,7 @@ export async function extractDocumentText(raw: ArrayBuffer, fileType: string) {
   const type = fileType.toLowerCase();
   if (type === "pdf") return extractPdfTextForIndex(raw);
   if (requiresLibreOfficeTextExtraction(type)) {
-    const pdf = await docxToPdf(Buffer.from(raw));
+    const pdf = await docxToPdf(Buffer.from(raw), { legacyOnly: true });
     return extractPdfTextForIndex(Uint8Array.from(pdf).buffer);
   }
   let text: string;

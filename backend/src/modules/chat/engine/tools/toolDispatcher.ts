@@ -89,7 +89,7 @@ import { convertedPdfKey, docxToPdf } from "../../../../lib/convert";
 import { enqueueConversion } from "../../../../lib/queue/conversionQueue";
 import {
   contentTypeForDocumentType,
-  shouldConvertToPdf,
+  shouldPrecomputePdf,
 } from "../../../../lib/documentTypes";
 import { safeErrorLog } from "../../../../lib/safeError";
 import { contentSha256, loadActiveVersion } from "../../../../lib/documentVersions";
@@ -2379,12 +2379,12 @@ export async function runToolCalls(
             let deferCopyConversion = false;
             if (!pdfBytes && sourceInfo.file_type.toLowerCase() === "pdf") {
               pdfBytes = raw;
-            } else if (!pdfBytes && shouldConvertToPdf(sourceInfo.file_type)) {
+            } else if (!pdfBytes && shouldPrecomputePdf(sourceInfo.file_type)) {
               if (process.env.ASYNC_DOCUMENT_CONVERSION === "true") {
                 deferCopyConversion = true;
               } else {
                 try {
-                  const converted = await docxToPdf(Buffer.from(raw));
+                  const converted = await docxToPdf(Buffer.from(raw), { legacyOnly: true });
                   pdfBytes = converted.buffer.slice(
                     converted.byteOffset,
                     converted.byteOffset + converted.byteLength,

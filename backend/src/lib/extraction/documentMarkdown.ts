@@ -38,7 +38,7 @@ export async function extractDocumentMarkdown(
         isPresentationDocumentType(normalizedType) ||
         isWordDocumentType(normalizedType)
     ) {
-        const pdfBuf = await docxToPdf(Buffer.from(buf));
+        const pdfBuf = await docxToPdf(Buffer.from(buf), { legacyOnly: true });
         const pdfArrayBuffer = pdfBuf.buffer.slice(
             pdfBuf.byteOffset,
             pdfBuf.byteOffset + pdfBuf.byteLength,

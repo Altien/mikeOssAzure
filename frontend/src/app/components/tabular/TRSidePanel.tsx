@@ -151,7 +151,6 @@ export function TRSidePanel({
     const documentViewType = resolveDocumentViewType({
         filename: doc?.filename,
         fileType: doc?.file_type,
-        preferPdfForWord: Boolean(doc?.pdf_storage_path),
     });
     const documentIsText = isTextDocumentFilename(doc?.filename);
     const [documentPaneOpen, setDocumentPaneOpen] = useState(
@@ -396,8 +395,9 @@ export function TRSidePanel({
                             <DocxView
                                 rounded="top-right"
                                 documentId={doc.id}
-                                // A read-only preview: no EigenPal editing toolbar.
-                                toolbarVisible={false}
+                                filename={doc.filename}
+                                versionId={doc.current_version_id}
+                                canEdit={false}
                                 quotes={
                                     docCitation
                                         ? [

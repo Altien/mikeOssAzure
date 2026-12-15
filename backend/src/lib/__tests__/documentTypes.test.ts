@@ -7,6 +7,7 @@ import {
     isSpreadsheetDocumentType,
     isWordDocumentType,
     shouldConvertToPdf,
+    shouldPrecomputePdf,
 } from "../documentTypes";
 
 describe("ALLOWED_DOCUMENT_TYPES", () => {
@@ -59,7 +60,16 @@ describe("isPresentationDocumentType", () => {
     });
 });
 
-describe("shouldConvertToPdf", () => {
+describe("automatic PDF generation", () => {
+    it.each(["docx", "DOCX", "xlsx", "xls", "xlsm", "pptx", "PPTX", "pdf", null, undefined])(
+        "does not start conversion for %s", (type) => expect(shouldPrecomputePdf(type)).toBe(false),
+    );
+    it.each(["doc", "PPT"])("retains legacy %s renditions", (type) => {
+        expect(shouldPrecomputePdf(type)).toBe(true);
+    });
+});
+
+describe("shouldConvertToPdf for explicit display requests", () => {
     it("converts Word and presentation documents", () => {
         expect(shouldConvertToPdf("docx")).toBe(true);
         expect(shouldConvertToPdf("doc")).toBe(true);

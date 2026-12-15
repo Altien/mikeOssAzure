@@ -59,6 +59,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   delete process.env.SOFFICE_BINARY_PATH;
   for (const name of Object.keys(SECRETS)) delete process.env[name];
   await rm(directory, { recursive: true, force: true });
@@ -267,6 +268,20 @@ describe("convertibleKinds", () => {
       Buffer.from(stream, "utf16le"),
     ]);
   const kinds = (bytes: Buffer) => convert.convertibleKinds(convert.bufferReader(bytes));
+
+  it.each(["word/document.xml", "ppt/presentation.xml", "xl/workbook.xml"])(
+    "keeps a renamed %s package out of both legacy conversion paths", async (part) => {
+      const bytes = await zip(["[Content_Types].xml", part]);
+      const file = join(directory, "renamed.doc");
+      await writeFile(file, bytes);
+      // The guard must run before a remote converter is contacted.
+      vi.stubEnv("MIKE_CONVERTER_URL", "https://converter.invalid");
+      vi.stubEnv("MIKE_CONVERTER_TOKEN", "test-only-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+      const failure = { kind: "conversion.failed", message: "Expected a legacy Office document" };
+      await expect(convert.docxToPdf(bytes, { legacyOnly: true })).rejects.toMatchObject(failure);
+      await expect(convert.officeFileToPdf(file, directory, { legacyOnly: true })).rejects.toMatchObject(failure);
+    },
+  );
 
   it("reads Word, PowerPoint and RTF files", async () => {
     expect(await kinds(await zip(["[Content_Types].xml", "word/document.xml"]))).toEqual(["docx"]);

@@ -1,19 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// replicate_document is a chat-tool LibreOffice call site: when the copied
-// source has no PDF rendition, the sync path converts inline on the request
-// thread. These tests pin the ASYNC_DOCUMENT_CONVERSION contract there:
-//   - flag off → inline docxToPdf, one shared rendition uploaded per copy,
-//     no queue involved (the historical behavior)
-//   - flag on  → no LibreOffice in-band; copies are inserted without a
-//     rendition and one conversion job per copy fills it in
-
-const { downloadFile, uploadFile, docxToPdf, enqueueConversion } = vi.hoisted(
+const { downloadFile, downloadFileIfAvailable, uploadFile, docxToPdf, enqueueConversion, loadActiveVersion } = vi.hoisted(
     () => ({
         downloadFile: vi.fn(),
+        downloadFileIfAvailable: vi.fn(),
         uploadFile: vi.fn(),
         docxToPdf: vi.fn(),
         enqueueConversion: vi.fn(),
+        loadActiveVersion: vi.fn(),
     }),
 );
 
@@ -22,9 +16,15 @@ vi.mock("../../../../lib/storage", async (importOriginal) => {
     return {
         ...actual,
         downloadFile: (...args: unknown[]) => downloadFile(...args),
+        downloadFileIfAvailable,
         uploadFile: (...args: unknown[]) => uploadFile(...args),
     };
 });
+
+vi.mock("../../../../lib/documentVersions", async (importOriginal) => ({
+    ...await importOriginal<typeof import("../../../../lib/documentVersions")>(),
+    loadActiveVersion,
+}));
 
 vi.mock("../../../../lib/convert", async (importOriginal) => {
     const actual = await importOriginal<typeof import("../../../../lib/convert")>();
@@ -101,24 +101,22 @@ function replicationDb() {
     return { db, versionRows };
 }
 
-// A DOCX workflow asset with no rendition — the exact case that pays for
-// LibreOffice inside replicate_document.
 const SOURCE_LABEL = "workflow-ref-workflow-1-1";
-function makeStore(): DocStore {
+function makeStore(fileType: string): DocStore {
     return new Map([
         [
             SOURCE_LABEL,
             {
-                filename: "Precedent.docx",
-                file_type: "docx",
-                storage_path: "workflow-assets/precedent.docx",
+                filename: `Precedent.${fileType}`,
+                file_type: fileType,
+                storage_path: `workflow-assets/precedent.${fileType}`,
                 source_kind: "workflow_asset" as const,
             },
         ],
     ]);
 }
 
-async function replicate(db: unknown, index: DocIndex, count?: number) {
+async function replicate(db: unknown, index: DocIndex, fileType: string, count?: number) {
     return runToolCalls(
         [
             {
@@ -127,13 +125,13 @@ async function replicate(db: unknown, index: DocIndex, count?: number) {
                     name: "replicate_document",
                     arguments: JSON.stringify({
                         doc_id: SOURCE_LABEL,
-                        new_filename: "Client precedent.docx",
+                        new_filename: `Client precedent.${fileType}`,
                         ...(count ? { count } : {}),
                     }),
                 },
             },
         ],
-        makeStore(),
+        makeStore(fileType),
         "user-1",
         db as never,
         () => undefined,
@@ -145,33 +143,36 @@ async function replicate(db: unknown, index: DocIndex, count?: number) {
 
 beforeEach(() => {
     vi.clearAllMocks();
-    downloadFile.mockResolvedValue(new TextEncoder().encode("docx").buffer);
+    downloadFile.mockResolvedValue(new TextEncoder().encode("office").buffer);
     uploadFile.mockResolvedValue(undefined);
     docxToPdf.mockResolvedValue(Buffer.from("pdf-bytes"));
     enqueueConversion.mockResolvedValue({});
 });
 
 afterEach(() => {
-    delete process.env.ASYNC_DOCUMENT_CONVERSION;
+    vi.unstubAllEnvs();
 });
 
 describe("replicate_document rendition path", () => {
     it("flag off: converts inline once and stores a rendition per copy", async () => {
-        process.env.ASYNC_DOCUMENT_CONVERSION = "false";
+        vi.stubEnv("ASYNC_DOCUMENT_CONVERSION", "false");
         const { db, versionRows } = replicationDb();
 
-        await replicate(db, {});
+        await replicate(db, {}, "doc", 2);
 
         expect(docxToPdf).toHaveBeenCalledTimes(1);
         expect(enqueueConversion).not.toHaveBeenCalled();
-        expect(versionRows[0][0].pdf_storage_path).toMatch(/^converted-pdfs\//);
+        expect(versionRows[0].map((row) => row.pdf_storage_path)).toEqual([
+            expect.stringMatching(/^converted-pdfs\//),
+            expect.stringMatching(/^converted-pdfs\//),
+        ]);
     });
 
     it("flag on: no in-band LibreOffice; one conversion job per copy", async () => {
-        process.env.ASYNC_DOCUMENT_CONVERSION = "true";
+        vi.stubEnv("ASYNC_DOCUMENT_CONVERSION", "true");
         const { db, versionRows } = replicationDb();
 
-        await replicate(db, {}, 2);
+        await replicate(db, {}, "ppt", 2);
 
         expect(docxToPdf).not.toHaveBeenCalled();
         // Copies are inserted rendition-less; the queue fills them in.
@@ -187,7 +188,7 @@ describe("replicate_document rendition path", () => {
             expect(call).toMatchObject({
                 versionId,
                 userId: "user-1",
-                fileType: "docx",
+                fileType: "ppt",
                 // Copies are inserted "ready" and usable from raw bytes; a
                 // rendition failure must never flip them to "error".
                 finalizeDocumentStatus: false,
@@ -199,12 +200,12 @@ describe("replicate_document rendition path", () => {
     });
 
     it("flag on: a failed enqueue still returns usable copies (no rendition)", async () => {
-        process.env.ASYNC_DOCUMENT_CONVERSION = "true";
-        enqueueConversion.mockRejectedValue(new Error("redis down"));
+        vi.stubEnv("ASYNC_DOCUMENT_CONVERSION", "true");
+        enqueueConversion.mockRejectedValueOnce(new Error("redis down"));
         const { db } = replicationDb();
         const index: DocIndex = {};
 
-        const result = await replicate(db, index);
+        const result = await replicate(db, index, "doc");
 
         const content = JSON.parse(
             (result.toolResults[0] as { content: string }).content,
@@ -212,5 +213,43 @@ describe("replicate_document rendition path", () => {
         expect(content.ok).toBe(true);
         expect(content.copies).toHaveLength(1);
         expect(index["doc-0"]).toBeDefined();
+    });
+
+    describe.each(["docx", "xlsx", "pptx"])("a %s source without a stored rendition", (fileType) => {
+        it.each(["false", "true"])("copies only the original with async conversion %s", async (asyncConversion) => {
+            vi.stubEnv("ASYNC_DOCUMENT_CONVERSION", asyncConversion);
+            const { db, versionRows } = replicationDb();
+            const index: DocIndex = {};
+
+            await replicate(db, index, fileType, 2);
+
+            expect(Object.keys(index)).toHaveLength(2);
+            expect(versionRows[0].map((row) => row.pdf_storage_path)).toEqual([null, null]);
+            expect(uploadFile).toHaveBeenCalledTimes(2);
+            expect(docxToPdf).not.toHaveBeenCalled();
+            expect(enqueueConversion).not.toHaveBeenCalled();
+        });
+    });
+
+    it.each(["false", "true"])("copies an existing DOCX rendition with async conversion %s", async (asyncConversion) => {
+        vi.stubEnv("ASYNC_DOCUMENT_CONVERSION", asyncConversion);
+        const { db, versionRows } = replicationDb();
+        const index = { [SOURCE_LABEL]: { document_id: "source", filename: "Precedent.docx" } };
+        const storedPdfPath = "workflow-assets/precedent.pdf";
+        const storedPdf = new TextEncoder().encode("%PDF-1.7").buffer;
+        loadActiveVersion.mockResolvedValueOnce({
+            file_type: "docx",
+            storage_path: "workflow-assets/precedent.docx",
+            pdf_storage_path: storedPdfPath,
+        });
+        downloadFileIfAvailable.mockResolvedValueOnce(storedPdf);
+
+        await replicate(db, index, "docx");
+
+        expect(downloadFileIfAvailable).toHaveBeenCalledWith(storedPdfPath);
+        expect(versionRows[0][0].pdf_storage_path).toMatch(/^converted-pdfs\//);
+        expect(uploadFile).toHaveBeenCalledWith(versionRows[0][0].pdf_storage_path, storedPdf, "application/pdf");
+        expect(docxToPdf).not.toHaveBeenCalled();
+        expect(enqueueConversion).not.toHaveBeenCalled();
     });
 });

@@ -12,6 +12,7 @@ import {
 import { TabPillButtonUI } from "@mike/ui";
 import { Modal } from "../modals/Modal";
 import { FileTypeIcon } from "../shared/FileTypeIcon";
+import { DocxView } from "../shared/views/DocxView";
 import { PdfView } from "../shared/views/PdfView";
 import { SpreadsheetView } from "../shared/views/SpreadsheetView";
 import { workflowAddonAssetDisplayUrl } from "@/app/lib/mikeApi";
@@ -212,10 +213,20 @@ function AddonAssetViewer({
   const viewType = resolveDocumentViewType({
     filename: asset.filename,
     fileType: asset.file_type,
-    legacyDocViewType: "pdf",
-    preferPdfForWord: true,
   });
 
+  if (viewType === "docx") {
+    return (
+      <DocxView
+        documentId={asset.id}
+        filename={asset.filename}
+        displayUrl={displayUrl}
+        cacheBytes={false}
+        canEdit={false}
+        fileActions={false}
+      />
+    );
+  }
   if (viewType === "spreadsheet") {
     // The modal offers no download or upload, so failure copy must not
     // advise one.

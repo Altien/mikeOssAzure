@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../../../lib/supabase";
 import { type DbJob } from "../../../lib/dbq/types";
+import { contentTypeForDocumentType } from "../../../lib/documentTypes";
 import { makeFakeDb } from "../../../test/helpers/fakeDb";
 import { catalogueSettings, cleanupFailedDemoCatalogueStart, handleDemoCatalogueStart, listCatalogueTasks, openCatalogueDocument, previewCatalogueTask, startCatalogueDemo, updateCatalogueSettings } from "../demoCatalogue.service";
 
@@ -183,9 +184,40 @@ describe("starting demo projects with a fake catalogue island", () => {
         await startCatalogueDemo(fake.db, request, task, new AbortController().signal);
         await handleDemoCatalogueStart(fake.db, job(jobId));
         expect(fake.callsFor("publish_demo_catalogue_document", "rpc")[0].payload).toMatchObject({
-            p_cleanup_id: cleanupId, p_text: "",
+            p_cleanup_id: cleanupId, p_text: "", p_conversion: null,
         });
         expect(mocks.copy).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        ["docx", false],
+        ["xlsx", false],
+        ["pptx", false],
+        ["doc", true],
+        ["ppt", true],
+    ])("publishes a copied %s with the expected conversion policy", async (fileType, converts) => {
+        const fake = database({ legacyCopy: true });
+        const filename = `Lease.${fileType}`;
+        const manifest = {
+            ...version,
+            documents: version.documents.map(document => ({
+                ...document, filename, relativePath: `Contracts/Leases/${filename}`,
+                contentType: contentTypeForDocumentType(fileType),
+            })),
+        };
+        const fetchFixture = mocks.fetch.getMockImplementation()!;
+        mocks.fetch.mockImplementation((url: URL, init: RequestInit) =>
+            url.pathname.endsWith("/versions/2") ? Promise.resolve(Response.json(manifest)) : fetchFixture(url, init),
+        );
+
+        await startCatalogueDemo(fake.db, request, task, new AbortController().signal);
+        await handleDemoCatalogueStart(fake.db, job(jobId));
+
+        expect(mocks.copy).toHaveBeenCalledOnce();
+        expect(fake.callsFor("publish_demo_catalogue_document", "rpc")[0].payload).toMatchObject({
+            p_version: { filename, file_type: fileType, pdf_storage_path: null },
+            p_conversion: converts ? { fileType, finalizeDocumentStatus: false } : null,
+        });
     });
 
     it("deletes the private project after the runner records terminal failure", async () => {

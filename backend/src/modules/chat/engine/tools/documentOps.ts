@@ -19,9 +19,7 @@ import {
   generatedDocKey,
   uploadFile,
 } from "../../../../lib/storage";
-import { convertedPdfKey, docxToPdf } from "../../../../lib/convert";
 import { readCurrentLegacyDocumentText } from "../../../documents/documents.service";
-import { enqueueConversion } from "../../../../lib/queue/conversionQueue";
 import { enqueueDbJob } from "../../../../lib/dbq/enqueue";
 import type { Db } from "../../../../lib/supabase";
 import {
@@ -41,7 +39,6 @@ import {
   isTextDocumentType,
   isWordDocumentType,
   requiresLibreOfficeTextExtraction,
-  shouldConvertToPdf,
 } from "../../../../lib/documentTypes";
 import {
   ExtractionLimitError,
@@ -517,8 +514,8 @@ export async function generateDocx(
         };
       }
     }
-    // Shared with generate_xlsx/generate_pptx: upload, render the PDF
-    // rendition, and record the document + first version. Generated docs are
+    // Shared with generate_xlsx/generate_pptx: upload the original file
+    // and record the document + first version. Generated docs are
     // first-class documents — openable in the DocPanel and editable via
     // edit_document. In project chats we attach to the project so it appears
     // in the sidebar; in the general chat project_id stays null and the
@@ -949,34 +946,6 @@ async function persistGeneratedFile(params: {
     contentTypeForDocumentType(extension),
   );
 
-  // PPTX is the only generated type that pays for LibreOffice here (XLSX is
-  // never converted — spreadsheets are served raw). With the async flag on,
-  // the rendition rides the conversion queue instead: the document is
-  // inserted without one and a job fills it in with retries — closing the
-  // sync path's silent failure mode where a LibreOffice hiccup left the doc
-  // permanently rendition-less.
-  let pdfStoragePath: string | null = null;
-  const deferRenditionToQueue =
-    shouldConvertToPdf(extension) &&
-    process.env.ASYNC_DOCUMENT_CONVERSION === "true";
-  if (shouldConvertToPdf(extension) && !deferRenditionToQueue) {
-    try {
-      const pdfBuf = await docxToPdf(buffer);
-      const pdfKey = convertedPdfKey(userId, docId);
-      await uploadFile(
-        pdfKey,
-        pdfBuf.buffer.slice(
-          pdfBuf.byteOffset,
-          pdfBuf.byteOffset + pdfBuf.byteLength,
-        ) as ArrayBuffer,
-        "application/pdf",
-      );
-      pdfStoragePath = pdfKey;
-    } catch (err) {
-      devLog(`[generate_${extension}] Office→PDF conversion failed:`, err);
-    }
-  }
-
   const { data: docRow, error: docErr } = await db
     .from("documents")
     .insert({
@@ -997,7 +966,7 @@ async function persistGeneratedFile(params: {
   const { data: versionRow, error: verErr } = await createDocumentVersion(db, {
       document_id: documentId,
       storage_path: key,
-      pdf_storage_path: pdfStoragePath,
+      pdf_storage_path: null,
       source: "generated",
       version_number: 1,
       filename,
@@ -1012,29 +981,6 @@ async function persistGeneratedFile(params: {
     };
   }
   const versionId = versionRow.id as string;
-
-
-
-  if (deferRenditionToQueue) {
-    // Deduped on convert:<versionId>, retried with backoff.
-    // finalizeDocumentStatus: false — the document was inserted "ready" and
-    // is downloadable from its raw bytes; a rendition failure must not flip
-    // it to "error". Enqueue failure degrades to the sync path's
-    // conversion-failure behavior: a usable document with no rendition.
-    try {
-      await enqueueConversion({
-        documentId,
-        versionId,
-        userId,
-        storagePath: key,
-        fileType: extension,
-        pdfKey: convertedPdfKey(userId, documentId),
-        finalizeDocumentStatus: false,
-      });
-    } catch (err) {
-      devLog(`[generate_${extension}] rendition enqueue failed:`, err);
-    }
-  }
 
   return {
     filename,

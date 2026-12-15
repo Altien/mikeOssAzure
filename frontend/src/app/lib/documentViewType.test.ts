@@ -20,6 +20,8 @@ describe("resolveDocumentViewType", () => {
   it.each([
     ["contract.docx", null, "docx"],
     ["contract.doc", null, "pdf"],
+    ["contract.docx", "doc", "pdf"],
+    ["contract.doc", "docx", "docx"],
     ["model.xlsx", null, "spreadsheet"],
     ["model.xlsm", null, "spreadsheet"],
     ["model.xls", null, "spreadsheet"],
@@ -47,30 +49,4 @@ describe("resolveDocumentViewType", () => {
     },
   );
 
-  it("allows a caller to override the legacy Word viewer", () => {
-    expect(
-      resolveDocumentViewType({
-        filename: "contract.doc",
-        legacyDocViewType: "docx",
-      }),
-    ).toBe("docx");
-  });
-
-  it("prefers an available PDF rendition for Word documents", () => {
-    expect(
-      resolveDocumentViewType({
-        filename: "contract.docx",
-        preferPdfForWord: true,
-      }),
-    ).toBe("pdf");
-  });
-
-  it("keeps spreadsheets in the spreadsheet viewer when a PDF rendition exists", () => {
-    expect(
-      resolveDocumentViewType({
-        filename: "model.xlsx",
-        preferPdfForWord: true,
-      }),
-    ).toBe("spreadsheet");
-  });
 });

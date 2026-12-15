@@ -5,8 +5,10 @@ const mocks = vi.hoisted(() => ({
   access: vi.fn(),
   active: vi.fn(),
   downloadFile: vi.fn(),
+  downloadFileIfAvailable: vi.fn(),
   uploadFile: vi.fn(),
   deleteSource: vi.fn(),
+  docxToPdf: vi.fn(),
   enqueueConversion: vi.fn(),
 }));
 // Only the verdict is stubbed; canManageDocument stays real so the policy
@@ -26,11 +28,16 @@ vi.mock("../../../lib/storage", async (importOriginal) => ({
   // StorageOperationError stays real: a test below hands one through.
   ...(await importOriginal<typeof import("../../../lib/storage")>()),
   downloadFile: mocks.downloadFile,
+  downloadFileIfAvailable: mocks.downloadFileIfAvailable,
   uploadFile: mocks.uploadFile,
   versionStorageKey: () => "destination/key",
 }));
 vi.mock("../../../lib/queue/conversionQueue", () => ({
   enqueueConversion: mocks.enqueueConversion,
+}));
+vi.mock("../../../lib/convert", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../lib/convert")>()),
+  docxToPdf: mocks.docxToPdf,
 }));
 import { AppError } from "../../../lib/appError";
 import { diagnosticErrorTags } from "../../../lib/observability/sentryPrivacy";
@@ -88,11 +95,13 @@ beforeEach(() => {
     page_count: 2,
   });
   mocks.downloadFile.mockResolvedValue(new ArrayBuffer(2));
+  mocks.downloadFileIfAvailable.mockResolvedValue(new ArrayBuffer(3));
+  mocks.docxToPdf.mockResolvedValue(Buffer.from("%PDF-1.7"));
   mocks.deleteSource.mockResolvedValue({ error: null });
 });
 afterEach(() => vi.unstubAllEnvs());
 describe("version copy caller policy", () => {
-  it("copies across projects without deleting source and preserves the narrow response", async () => {
+  it("copies the original and existing PDF across projects without deleting the source", async () => {
     mocks.access
       .mockResolvedValueOnce(access())
       .mockResolvedValueOnce(access("viewer", false, "source-project"));
@@ -119,10 +128,15 @@ describe("version copy caller policy", () => {
         p_activate: true,
         p_version: expect.objectContaining({
           storage_path: "destination/key",
+          pdf_storage_path: expect.stringMatching(/^converted-pdfs\/actor\/target\//),
           source: "user_upload",
         }),
       }),
     );
+    expect(mocks.downloadFileIfAvailable).toHaveBeenCalledWith("source/pdf");
+    expect(mocks.uploadFile).toHaveBeenCalledTimes(2);
+    expect(mocks.docxToPdf).not.toHaveBeenCalled();
+    expect(mocks.enqueueConversion).not.toHaveBeenCalled();
   });
   it("moves a creator-owned source only after the destination commits", async () => {
     const fake = db();
@@ -228,9 +242,7 @@ describe("version copy caller policy", () => {
     });
   });
   it("tolerates a missing legacy PDF while retaining the copied original", async () => {
-    mocks.downloadFile
-      .mockResolvedValueOnce(new ArrayBuffer(2))
-      .mockResolvedValueOnce(null);
+    mocks.downloadFileIfAvailable.mockResolvedValueOnce(null);
     const fake = db();
     expect(await createVersionFromDocument(args, fake.db)).toMatchObject({
       ok: true,
@@ -238,11 +250,11 @@ describe("version copy caller policy", () => {
     expect(fake.rpc.mock.calls[0][1].p_version.pdf_storage_path).toBeNull();
     expect(mocks.uploadFile).toHaveBeenCalledOnce();
   });
-  it("queues conversion when the source has no rendition", async () => {
+  it.each(["doc", "ppt"])("queues conversion when a legacy %s source has no rendition", async (fileType) => {
     mocks.active.mockResolvedValue({
       storage_path: "source/key",
-      filename: "Clause.docx",
-      file_type: "docx",
+      filename: `Clause.${fileType}`,
+      file_type: fileType,
     });
     const fake = db();
     expect(await createVersionFromDocument(args, fake.db)).toMatchObject({
@@ -252,9 +264,28 @@ describe("version copy caller policy", () => {
       expect.objectContaining({
         documentId: "target",
         versionId: row.id,
+        fileType,
         finalizeDocumentStatus: false,
       }),
     );
+  });
+  describe.each(["docx", "xlsx", "pptx"])("a %s version without a stored rendition", (fileType) => {
+    it.each(["false", "true"])("copies only the original with async conversion %s", async (asyncConversion) => {
+      vi.stubEnv("ASYNC_DOCUMENT_CONVERSION", asyncConversion);
+      mocks.active.mockResolvedValue({
+        storage_path: "source/key",
+        filename: `Clause.${fileType}`,
+        file_type: fileType,
+      });
+      const fake = db();
+
+      expect(await createVersionFromDocument(args, fake.db)).toMatchObject({ ok: true });
+
+      expect(fake.rpc.mock.calls[0][1].p_version.pdf_storage_path).toBeNull();
+      expect(mocks.uploadFile).toHaveBeenCalledOnce();
+      expect(mocks.docxToPdf).not.toHaveBeenCalled();
+      expect(mocks.enqueueConversion).not.toHaveBeenCalled();
+    });
   });
 });
 describe("version deletion caller policy", () => {

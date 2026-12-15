@@ -783,11 +783,21 @@ export async function normalizeDocxZipPaths(buffer: Buffer): Promise<Buffer> {
   return patched;
 }
 
-/**
- * Convert a DOCX/DOC buffer to PDF using LibreOffice.
- * Throws if LibreOffice is not installed or conversion fails.
- */
-export async function docxToPdf(buffer: Buffer, limits?: ConversionLimits): Promise<Buffer> {
+// Enforce the background-rendering policy before either transport. A modern
+// Office ZIP renamed to .doc or .ppt must not reach LibreOffice automatically.
+// The converter still performs its full format checks inside the boundary.
+type PdfOptions = ConversionLimits & { legacyOnly?: boolean };
+
+function requireLegacyHeader(header: Buffer) {
+  if (![OLE2_SIGNATURE, RTF_SIGNATURE, WORD2_SIGNATURE].some(signature =>
+    header.subarray(0, signature.length).equals(signature),
+  )) {
+    throw new ConversionError("conversion.failed", "Expected a legacy Office document");
+  }
+}
+
+export async function docxToPdf(buffer: Buffer, limits?: PdfOptions): Promise<Buffer> {
+  if (limits?.legacyOnly) requireLegacyHeader(buffer);
   const normalized = await normalizeDocxZipPaths(buffer);
   if (remoteConversionEnabled()) return remoteBufferToPdf(normalized, limits);
   return convertBuffer(normalized, "source", "pdf", limits);
@@ -801,8 +811,11 @@ export async function docxToPdf(buffer: Buffer, limits?: ConversionLimits): Prom
 export async function officeFileToPdf(
   inputPath: string,
   outputDirectory: string,
-  limits?: ConversionLimits,
+  limits?: PdfOptions,
 ): Promise<string> {
+  if (limits?.legacyOnly) {
+    await withFileReader(inputPath, async file => requireLegacyHeader(await file.read(0, 8)));
+  }
   if (!remoteConversionEnabled()) return localOfficeFileToPdf(inputPath, outputDirectory, limits);
   await fs.promises.mkdir(outputDirectory, { recursive: true });
   const outputPath = path.join(outputDirectory, `${path.parse(inputPath).name}.pdf`);

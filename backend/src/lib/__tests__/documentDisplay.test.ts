@@ -45,6 +45,22 @@ describe("loadDocumentDisplay", () => {
     },
   );
 
+  it("serves native DOCX previews from the original even with an old PDF", async () => {
+    const result = await loadDocumentDisplay({
+      filename: "Reference.DOCX",
+      storagePath: "asset.docx",
+      pdfStoragePath: "stale.pdf",
+      nativeDocx: true,
+    });
+    expect(mocks.downloadFile).toHaveBeenCalledExactlyOnceWith("asset.docx");
+    expect(mocks.docxToPdf).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      bytes: Buffer.from("source"),
+      contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      filename: "Reference.DOCX",
+    });
+  });
+
   it("uses a persisted PDF rendition without converting again", async () => {
     const result = await loadDocumentDisplay({
       filename: "Asset.pptx",

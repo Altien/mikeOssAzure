@@ -34,7 +34,7 @@ import {
   contentTypeForTextDocumentType,
   EMAIL_UPLOAD_CONTENT_TYPE,
   isTextDocumentType,
-  shouldConvertToPdf,
+  shouldPrecomputePdf,
 } from "../../lib/documentTypes";
 import {
   emailDocumentFilename,
@@ -331,12 +331,13 @@ async function buildPdfRendition(args: {
   sourceStoragePath: string;
 }): Promise<string | null> {
   if (args.fileType === "pdf") return args.sourceStoragePath;
-  if (!shouldConvertToPdf(args.fileType)) return null;
+  if (!shouldPrecomputePdf(args.fileType)) return null;
   try {
     markStage("conversion");
     const pdfPath = await officeFileToPdf(
       args.sourceFilePath,
       args.workingDirectory,
+      { legacyOnly: true },
     );
     const key = convertedPdfKey(
       args.userId,

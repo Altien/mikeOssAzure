@@ -68,6 +68,7 @@ export function isPresentationDocumentType(fileType: string | null | undefined) 
   return PRESENTATION_TYPES.has((fileType ?? "").toLowerCase());
 }
 
+/** Explicit PDF display requests can render Word and PowerPoint on demand. */
 export function shouldConvertToPdf(fileType: string | null | undefined) {
   const normalized = (fileType ?? "").toLowerCase();
   // Spreadsheets are intentionally excluded: they are rendered natively as a
@@ -76,6 +77,13 @@ export function shouldConvertToPdf(fileType: string | null | undefined) {
   return (
     isWordDocumentType(normalized) || isPresentationDocumentType(normalized)
   );
+}
+
+/** Only the legacy binary formats need automatic PDF renditions. Modern
+ * Office documents stay in their original format until a preview is requested. */
+export function shouldPrecomputePdf(fileType: string | null | undefined) {
+  const normalized = fileType?.trim().toLowerCase();
+  return normalized === "doc" || normalized === "ppt";
 }
 
 /**
