@@ -9,7 +9,7 @@ import { enqueueDbJob } from "../dbq/enqueue";
 import { createServerSupabase } from "../supabase";
 import { stampJobTenant } from "../tenantContext";
 
-/** BullMQ queue that runs DOCX/DOC → PDF conversion off the request thread. */
+/** BullMQ queue for legacy DOC/PPT PDF renditions. */
 export const CONVERSION_QUEUE = "document-conversion";
 
 export interface ConversionJobData {
@@ -19,9 +19,9 @@ export interface ConversionJobData {
     versionId: string;
     /** Owner — used to derive the converted-PDF storage key. */
     userId: string;
-    /** Storage key of the uploaded original (the DOCX/DOC). */
+    /** Storage key of the uploaded original. */
     storagePath: string;
-    /** "docx" | "doc". */
+    /** Older queued jobs may name modern formats. The worker skips those. */
     fileType: string;
     /**
      * Storage key the rendition should be written to. Version flows use a

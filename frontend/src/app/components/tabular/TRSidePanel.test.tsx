@@ -14,13 +14,44 @@ vi.mock("../shared/views/PdfView", () => ({
     ),
 }));
 vi.mock("../shared/views/DocxView", () => ({
-    DocxView: () => <div>DOCX</div>,
+    DocxView: ({ canEdit, quotes, versionId }: {
+        canEdit?: boolean;
+        quotes?: { quote: string }[];
+        versionId?: string;
+    }) => (
+        <div data-testid="docx" data-can-edit={String(canEdit)} data-quote={quotes?.[0]?.quote} data-version-id={versionId} />
+    ),
 }));
 vi.mock("../shared/views/SpreadsheetView", () => ({
     SpreadsheetView: () => <div>Spreadsheet</div>,
 }));
 
 describe("TRSidePanel", () => {
+    it("highlights citations in the read-only DOCX preview when a PDF rendition exists", () => {
+        const document = {
+            id: "doc-1",
+            filename: "Agreement.docx",
+            file_type: "docx",
+            current_version_id: "v2",
+            pdf_storage_path: "cached.pdf",
+        } as Document;
+        const row = { id: "row-1", label: document.filename, row_type: "document", document_id: document.id,
+            source_document_ids: [document.id] } as TabularReviewRow;
+        const column = { index: 0, name: "Clause", prompt: "Extract" } as ColumnConfig;
+        const cell = { id: "cell-1", row_id: row.id, column_index: 0, status: "done",
+            content: { summary: "Answer [[document:doc-1||page:1||quote:Payment terms]]", flag: "grey", reasoning: "" } } as TabularCell;
+
+        render(<TRSidePanel cell={cell} row={row} rows={[row]} documents={[document]} column={column}
+            columns={[column]} onClose={vi.fn()} onNavigate={vi.fn()} />);
+        fireEvent.click(screen.getByTitle('Page 1: "Payment terms"'));
+
+        const preview = screen.getByTestId("docx");
+        expect(preview).toHaveAttribute("data-can-edit", "false");
+        expect(preview).toHaveAttribute("data-quote", "Payment terms");
+        expect(preview).toHaveAttribute("data-version-id", "v2");
+        expect(screen.queryByTestId("pdf")).not.toBeInTheDocument();
+    });
+
     it("shows only document metadata for a document-name click", () => {
         const document = {
             id: "doc-1",

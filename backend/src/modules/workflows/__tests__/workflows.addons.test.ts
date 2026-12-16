@@ -276,6 +276,7 @@ describe("loadWorkflowAddonAssetDisplay", () => {
       filename: "Deck.pptx",
       fileType: "pptx",
       storagePath: "mike-workflows/a1/deck.pptx",
+      nativeDocx: true,
     });
     // The asset lookup is scoped to the add-on, so a foreign asset id 404s.
     expect(filtersOf(calls, "mike_workflow_assets")).toContainEqual([
@@ -448,14 +449,9 @@ describe("importWorkflowAddon", () => {
     });
   });
 
-  it("copies each asset into a document + version and returns the inserted row", async () => {
+  it.each(["docx", "xlsx", "pptx"])("imports a %s asset without rendering a PDF", async (type) => {
     downloadFile.mockResolvedValue(new TextEncoder().encode("reference").buffer);
     uploadFile.mockResolvedValue(undefined);
-    prepareDocumentDisplay.mockResolvedValue({
-      bytes: Buffer.from("converted-pdf"),
-      contentType: "application/pdf",
-      filename: "Precedent.pdf",
-    });
     const { db, calls } = makeDb({
       mike_workflows: [{ data: catalogRow, error: null }],
       workflows: [{ data: workflowRow, error: null }],
@@ -463,9 +459,9 @@ describe("importWorkflowAddon", () => {
         {
           data: [
             {
-              filename: "Precedent.docx",
-              file_type: "docx",
-              storage_path: "mike-workflows/a1/precedent.docx",
+              filename: `Precedent.${type}`,
+              file_type: type,
+              storage_path: `mike-workflows/a1/precedent.${type}`,
               size_bytes: 9,
             },
           ],
@@ -482,9 +478,9 @@ describe("importWorkflowAddon", () => {
     // GET /workflows/:id shape is workflowAddons.routes.ts's job, through the
     // facade's withDatabaseWorkflow.
     expect(result).toEqual({ ok: true, data: workflowRow });
-    expect(downloadFile).toHaveBeenCalledWith("mike-workflows/a1/precedent.docx");
-    // Source bytes plus the converted PDF rendition for a Word file.
-    expect(uploadFile).toHaveBeenCalledTimes(2);
+    expect(downloadFile).toHaveBeenCalledWith(`mike-workflows/a1/precedent.${type}`);
+    expect(prepareDocumentDisplay).not.toHaveBeenCalled();
+    expect(uploadFile).toHaveBeenCalledTimes(1);
     const documentInsert = calls.find(
       (c) => c.table === "documents" && c.op === "insert",
     );
@@ -499,8 +495,9 @@ describe("importWorkflowAddon", () => {
     );
     expect(versionInsert?.payload).toMatchObject({
       version_number: 1,
-      filename: "Precedent.docx",
-      file_type: "docx",
+      filename: `Precedent.${type}`,
+      file_type: type,
+      pdf_storage_path: null,
       size_bytes: 9,
     });
     const ready = calls.find((c) => c.table === "documents" && c.op === "update");
@@ -522,9 +519,9 @@ describe("importWorkflowAddon", () => {
         {
           data: [
             {
-              filename: "Precedent.docx",
-              file_type: "docx",
-              storage_path: "mike-workflows/a1/precedent.docx",
+              filename: "Precedent.doc",
+              file_type: "doc",
+              storage_path: "mike-workflows/a1/precedent.doc",
               size_bytes: 9,
             },
           ],
@@ -559,7 +556,7 @@ describe("importWorkflowAddon", () => {
     expect(enqueueStorageCleanup).toHaveBeenCalledTimes(1);
     const [, paths] = enqueueStorageCleanup.mock.calls[0] as [unknown, string[]];
     expect(paths).toHaveLength(2);
-    expect(paths[0]).toMatch(/^documents\/u1\/.+\/source\.docx$/);
+    expect(paths[0]).toMatch(/^documents\/u1\/.+\/source\.doc$/);
     expect(paths[1]).toMatch(/^converted-pdfs\/u1\/.+\.pdf$/);
   });
 });

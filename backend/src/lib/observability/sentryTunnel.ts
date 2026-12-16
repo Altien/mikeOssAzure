@@ -6,15 +6,14 @@
 // frontend is a static export (no route handlers, no Next server), so the
 // tunnel is the backend's POST /api/monitoring and the destination rule lives
 // here. Dev's rule has no baked NEXT_PUBLIC_* DSN and no community default:
-// the web DSN is runtime-only (Key Vault `sentry-frontend-dsn`, then
-// SENTRY_FRONTEND_DSN), exactly what GET /config serves.
+// the web DSN is resolved at runtime by sentrySettings, as for GET /config.
 import { MIKE_SENTRY_DSN, installKind, resolveDsn, type InstallKind } from "./sentry";
 import { eventBudget, eventBudgetLimits } from "./sentryVolume";
 
 /** The env the destination rule reads; the caller resolves the Key Vault DSN. */
 export type TunnelEnv = {
     SENTRY_DISABLED?: string;
-    /** Key Vault `sentry-frontend-dsn` first, then the SENTRY_FRONTEND_DSN env var. */
+    /** Web project resolved by the caller, including any installer opt-out. */
     SENTRY_FRONTEND_DSN?: string;
     SENTRY_ENVIRONMENT?: string;
     SENTRY_INSTALL?: string;
@@ -35,8 +34,7 @@ export type ReportingDestination = {
  * The ONE place that decides where the web app's browser reports go, in order:
  *
  *   SENTRY_DISABLED=true    off
- *   sentry-frontend-dsn     the deployment's web project (Key Vault, then
- *                           SENTRY_FRONTEND_DSN)
+ *   SENTRY_FRONTEND_DSN     the deployment's resolved web project
  *   otherwise               off: Dev has no default destination
  *
  * Answered by GET /api/monitoring (the rule, never the DSN).

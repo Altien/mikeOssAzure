@@ -1,17 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ConversionJobData } from "../../../../../lib/queue/conversionQueue";
 
-// persistGeneratedFile (exercised through generatePpt) is where a generated
-// PPTX pays for LibreOffice. These tests pin the flag contract:
-//   - flag off  → inline conversion, exactly as before the queue existed
-//   - flag on   → no inline LibreOffice; the rendition rides the conversion
-//                 queue, keyed on the new versionId, finalize: false
-//   - flag on + enqueue failure → degrade to "usable document, no rendition"
-//                 (the sync path's historical conversion-failure behavior)
-
-// Each stub carries the signature of the function it replaces, so the
-// assertions below can read `mock.calls[n][m]` as the real argument type
-// instead of an untyped tuple.
+// Generated Office documents are available directly from their source bytes.
 const uploadFile =
   vi.fn<(key: string, content: ArrayBuffer, contentType: string) => Promise<void>>(
     async () => {},
@@ -48,7 +38,7 @@ vi.mock("../../../../../lib/supabase", () => ({
   createServerSupabase: vi.fn(),
 }));
 
-import { generatePpt } from "../documentOps";
+import { generateDocx, generateExcel, generatePpt } from "../documentOps";
 
 type Insert = { table: string; payload: Record<string, unknown> };
 
@@ -90,7 +80,11 @@ function makeDb() {
   }) };
 }
 
-const SLIDES = [{ title: "One", bullets: ["a"] }];
+const formats = [
+  ["docx", generateDocx, []],
+  ["xlsx", generateExcel, []],
+  ["pptx", generatePpt, [{ title: "One", bullets: ["a"] }]],
+] as const;
 
 beforeEach(() => {
   uploadFile.mockClear();
@@ -99,68 +93,31 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete process.env.ASYNC_DOCUMENT_CONVERSION;
+  vi.unstubAllEnvs();
 });
 
-describe("generatePpt rendition path", () => {
-  it("flag off: converts inline and stores the rendition on the version", async () => {
-    process.env.ASYNC_DOCUMENT_CONVERSION = "false";
+describe.each(formats)("generated %s", (extension, generate, content) => {
+  it.each(["false", "true"])("stores only the source when async conversion is %s", async (asyncConversion) => {
+    vi.stubEnv("ASYNC_DOCUMENT_CONVERSION", asyncConversion);
     const db = makeDb();
 
-    const out = await generatePpt("Deck", SLIDES, "user-1", db as never);
+    const out = await generate("Draft", [...content], "user-1", db as never);
 
-    expect(out).not.toHaveProperty("error");
-    expect(docxToPdf).toHaveBeenCalledTimes(1);
-    expect(enqueueConversion).not.toHaveBeenCalled();
-    const version = db.inserts.find((i) => i.table === "document_versions");
-    expect(version?.payload.pdf_storage_path).toMatch(/^converted-pdfs\//);
-  });
-
-  it("flag on: skips LibreOffice and enqueues a conversion for the new version", async () => {
-    process.env.ASYNC_DOCUMENT_CONVERSION = "true";
-    const db = makeDb();
-
-    const out = await generatePpt("Deck", SLIDES, "user-1", db as never);
-
-    expect(out).not.toHaveProperty("error");
+    expect(out).toMatchObject({ document_id: "doc-db-1", version_id: "ver-db-1" });
     expect(docxToPdf).not.toHaveBeenCalled();
-    // The document row is inserted without a rendition; the job fills it in.
-    const version = db.inserts.find((i) => i.table === "document_versions");
-    expect(version?.payload.pdf_storage_path).toBeNull();
-    expect(enqueueConversion).toHaveBeenCalledTimes(1);
-    const job = enqueueConversion.mock.calls[0][0];
-    expect(job).toMatchObject({
-      documentId: "doc-db-1",
-      versionId: "ver-db-1",
-      userId: "user-1",
-      fileType: "pptx",
-      // The generated doc was inserted "ready" and is downloadable from its
-      // raw bytes — a rendition failure must never flip it to "error".
-      finalizeDocumentStatus: false,
+    expect(enqueueConversion).not.toHaveBeenCalled();
+    expect(uploadFile).toHaveBeenCalledOnce();
+    expect(db.inserts).toContainEqual({
+      table: "documents",
+      payload: expect.objectContaining({ status: "ready" }),
     });
-    expect(job.pdfKey).toBe("converted-pdfs/user-1/doc-db-1.pdf");
-  });
-
-  it("flag on: a failed enqueue degrades to a usable document with no rendition", async () => {
-    process.env.ASYNC_DOCUMENT_CONVERSION = "true";
-    enqueueConversion.mockRejectedValueOnce(new Error("redis down"));
-    const db = makeDb();
-
-    const out = await generatePpt("Deck", SLIDES, "user-1", db as never);
-
-    expect(out).not.toHaveProperty("error");
-    expect(out).toHaveProperty("document_id", "doc-db-1");
-  });
-
-  it("never converts or enqueues for spreadsheets (xlsx is served raw)", async () => {
-    process.env.ASYNC_DOCUMENT_CONVERSION = "true";
-    const db = makeDb();
-    const { generateExcel } = await import("../documentOps.js");
-
-    const out = await generateExcel("Book", [], "user-1", db as never);
-
-    expect(out).not.toHaveProperty("error");
-    expect(docxToPdf).not.toHaveBeenCalled();
-    expect(enqueueConversion).not.toHaveBeenCalled();
+    expect(db.inserts).toContainEqual({
+      table: "document_versions",
+      payload: expect.objectContaining({
+        file_type: extension,
+        storage_path: uploadFile.mock.calls[0][0],
+        pdf_storage_path: null,
+      }),
+    });
   });
 });

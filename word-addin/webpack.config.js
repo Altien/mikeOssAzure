@@ -290,6 +290,7 @@ module.exports = async (_env, options) => {
         // the pane tags events with the release its maps were uploaded under.
         REACT_APP_GIT_SHA: identity.gitSha,
         REACT_APP_MIKE_VERSION: identity.version,
+      }),
       ...sentryPlugins,
     ],
     devServer: devServerConfig,

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { recordAudit } from "../../lib/audit";
 import { convertedPdfKey } from "../../lib/convert";
-import { documentSuffix, shouldConvertToPdf } from "../../lib/documentTypes";
+import { documentSuffix, shouldPrecomputePdf } from "../../lib/documentTypes";
 import { assertStorageConfigured, copyFileFromTrustedUrl, versionStorageKey } from "../../lib/storage";
 import type { Db } from "../../lib/supabase";
 import { publishCatalogueDocument, reserveCatalogueDocument } from "../documents/documents.service";
@@ -51,7 +51,7 @@ export async function uploadCatalogueSource(db: Db, args: {
         version: { id: versionId, document_id: documentId, version_number: 1, source: "upload",
             storage_path: storagePath, pdf_storage_path: fileType === "pdf" ? storagePath : null,
             filename: source.filename, file_type: fileType || null, size_bytes: source.size, content_sha256: source.sha256 },
-        conversion: shouldConvertToPdf(fileType) ? { documentId, versionId, userId, storagePath, fileType,
+        conversion: shouldPrecomputePdf(fileType) ? { documentId, versionId, userId, storagePath, fileType,
             pdfKey: convertedPdfKey(userId, documentId, slug), finalizeDocumentStatus: false } : undefined,
     });
     if (published) await recordAudit(db, {

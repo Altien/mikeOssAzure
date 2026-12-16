@@ -1,14 +1,8 @@
 export type DocumentViewType = "pdf" | "docx" | "spreadsheet";
 
-type LegacyDocViewType = Extract<DocumentViewType, "pdf" | "docx">;
-
 export interface ResolveDocumentViewTypeOptions {
   filename?: string | null;
   fileType?: string | null;
-  /** Legacy .doc files require a PDF rendition because DocxView cannot parse them. */
-  legacyDocViewType?: LegacyDocViewType;
-  /** Some stored Word documents have a generated PDF preview. */
-  preferPdfForWord?: boolean;
 }
 
 type DocumentTypeToken =
@@ -52,8 +46,6 @@ function documentTypeToken(
 export function resolveDocumentViewType({
   filename,
   fileType,
-  legacyDocViewType = "pdf",
-  preferPdfForWord = false,
 }: ResolveDocumentViewTypeOptions): DocumentViewType {
   const fileTypeToken = documentTypeToken(fileType);
   const filenameToken = documentTypeToken(filename);
@@ -62,18 +54,11 @@ export function resolveDocumentViewType({
     return "spreadsheet";
   }
 
-  const wordToken =
-    fileTypeToken === "doc" || fileTypeToken === "docx"
-      ? fileTypeToken
-      : filenameToken === "doc" || filenameToken === "docx"
-        ? filenameToken
-        : null;
-  if (wordToken) {
-    if (preferPdfForWord) return "pdf";
-    return wordToken === "doc" ? legacyDocViewType : "docx";
+  // Use the known source type before falling back to the filename.
+  if (fileTypeToken === "doc" || fileTypeToken === "docx") {
+    return fileTypeToken === "docx" ? "docx" : "pdf";
   }
-
-  return "pdf";
+  return filenameToken === "docx" ? "docx" : "pdf";
 }
 
 /** Text formats stored verbatim (an imported email's Markdown, a written note). */

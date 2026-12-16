@@ -20,7 +20,7 @@
 # supply-chain hardening mechanism that replaces `npm ci --ignore-scripts`.
 
 # ── Frontend build ───────────────────────────────────────────────────────────
-FROM node:22-slim AS frontend-builder
+FROM node:22-trixie-slim AS frontend-builder
 # The stage mirrors the repository layout (/app/frontend beside
 # /app/packages): next.config.ts sets the Turbopack root to the parent of
 # frontend/ so the @mike/ui and @mike/client packages resolve (sync-log:
@@ -79,7 +79,7 @@ RUN case "$SENTRY_UPLOAD_ENABLED" in \
 # Result: /app/frontend/out — static HTML, JS, CSS, fonts.
 
 # ── Backend build ────────────────────────────────────────────────────────────
-FROM node:22-slim AS backend-builder
+FROM node:22-trixie-slim AS backend-builder
 WORKDIR /app
 RUN corepack enable
 
@@ -101,19 +101,45 @@ RUN pnpm run build
 # Result: /app/dist — compiled JS.
 
 # ── Runtime ──────────────────────────────────────────────────────────────────
-FROM node:22-slim AS runtime
+FROM node:22-trixie-slim AS document-guard
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libseccomp-dev
+COPY backend/scripts/no-network.c /tmp/no-network.c
+RUN gcc -static -Os -Wall -Werror /tmp/no-network.c -lseccomp -o /mike-no-network
+
+FROM node:22-trixie-slim AS runtime
 RUN corepack enable
 # Keep npm's bundled `tar` above the patched floor used by the migration job's
 # `npm run migrate` entrypoint (CVE-2026-59873). The floor moved to 7.5.19;
 # npm@12.0.1 shipped 7.5.15, npm@12.0.2 depends on ^7.5.19.
 RUN npm install --global npm@12.0.2
 
-# libreoffice-convert requires LibreOffice at runtime for DOCX → PDF conversion.
-# libnss3 is named explicitly so the bookworm security update lands
-# (CVE-2026-16389, fixed in 2:3.87.1-1+deb12u4) rather than whatever the
-# base image froze at.
+# LibreOffice runs in a chroot containing only image system files. Hard-link
+# those files in the same layer that installs them. Per-conversion scratch
+# directories live in the jail's sticky, non-listable /tmp.
 RUN apt-get update && apt-get install -y --no-install-recommends libreoffice libnss3 util-linux \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p /opt/mike-soffice-jail/usr /opt/mike-soffice-jail/dev /opt/mike-soffice-jail/tmp \
+ && for entry in bin lib lib64 share; do \
+      if [ -e "/usr/$entry" ]; then cp -al "/usr/$entry" "/opt/mike-soffice-jail/usr/$entry"; fi; \
+    done \
+ && for link in bin lib lib64; do \
+      if [ -L "/$link" ]; then cp -a "/$link" "/opt/mike-soffice-jail/$link"; fi; \
+    done \
+ && cp -a /etc /opt/mike-soffice-jail/etc \
+ && chmod 1733 /opt/mike-soffice-jail/tmp
+
+# Some builders lack CAP_MKNOD. The backend checks the genuine character
+# devices at startup and attempts to create any missing device before entering
+# the jail. A configured jail with unusable devices rejects conversions.
+RUN (mknod -m 666 /opt/mike-soffice-jail/dev/null c 1 3 \
+     && mknod -m 444 /opt/mike-soffice-jail/dev/urandom c 1 9) \
+ || echo 'LibreOffice jail devices not created in this build; the backend will initialize them'
+
+# The parser and jailed conversions drop the backend's root user.
+RUN groupadd --system --gid 10001 mike-parser \
+ && useradd --system --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin mike-parser
+COPY --from=document-guard /mike-no-network /usr/local/bin/mike-no-network
+ENV EXTRACTION_USER_ID=10001 SOFFICE_JAIL_DIR=/opt/mike-soffice-jail MIKE_REQUIRE_CONVERSION_JAIL=1
 
 WORKDIR /app
 

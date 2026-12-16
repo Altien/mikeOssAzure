@@ -275,6 +275,15 @@ it("reports rendering failure and recovers with new bytes", async () => {
     expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("shows an inline error when a preview cannot offer file actions", async () => {
+    vi.mocked(authenticatedFetch).mockResolvedValue(new Response(new Uint8Array([98])));
+    render(<DocxView documentId="addon-asset" displayUrl="/api/workflow-addons/addon-1/assets/addon-asset/display"
+        cacheBytes={false} canEdit={false} fileActions={false} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^This document could not be displayed\.$/);
+    expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+});
+
 it("warns that a refused document can't be opened and downloads its original bytes", async () => {
     vi.mocked(authenticatedFetch).mockResolvedValue(new Response(new Uint8Array([98])));
     const { rerender } = render(<DocxView documentId="refused" filename="Lease.docx" cacheBytes={false} />);

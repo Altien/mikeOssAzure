@@ -17,6 +17,7 @@ import { EXTRACTION_OPS } from "../../../lib/extraction/ops";
 import { ExtractionBusyError, ExtractionLimitError, withExtractionRequest, withExtractionSlot } from "../../../lib/extraction/isolated";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { diagnosticErrorTags } from "../../../lib/observability/sentryPrivacy";
+import { contentTypeForDocumentType } from "../../../lib/documentTypes";
 import { MAX_EMAIL_NESTING_DEPTH } from "../../../lib/email";
 import { MAX_UPLOAD_SIZE_BYTES } from "../uploads.manifest";
 
@@ -33,8 +34,6 @@ const mocks = vi.hoisted(() => ({
   enqueueStorageCleanup: vi.fn(),
   requestDocumentCleanupDelivery: vi.fn(),
   reportError: vi.fn((_error: unknown, _context?: unknown) => null),
-  setOperation: vi.fn(),
-  markStage: vi.fn(),
   notifyUploadJobDueAt: vi.fn(),
   maxUploadBytes: 100 * 1024 * 1024,
   countPagesWithoutText: vi.fn(async (_buf: ArrayBuffer): Promise<number | null> => null),
@@ -442,17 +441,28 @@ describe("upload processing", () => {
   // Sync cf5fa985: the worker measures textless PDF pages and hands the count
   // to the publishing RPC (0104), which stores it on the version row.
   it.each([
-    ["pdf", "contract.pdf", 3, 3],
-    ["docx", "contract.docx", 3, null],
-  ])("puts textless_page_count for a %s upload in the publish payload", async (
-    fileType, filename, measured, expected,
+    ["pdf", 3, false],
+    ["doc", null, true],
+    ["ppt", null, true],
+    ["docx", null, false],
+    ["xlsx", null, false],
+    ["pptx", null, false],
+  ])("publishes the expected PDF metadata for a %s upload", async (
+    fileType, textlessPageCount, converts,
   ) => {
-    mocks.countPagesWithoutText.mockImplementation(async () => measured);
+    mocks.countPagesWithoutText.mockResolvedValue(3);
     const claimToken = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     // A DOCX must be a real Word package to pass validation (d9a7c365).
-    const bytes = fileType === "docx" ? await minimalDocxBytes() : pdfBytes;
+    const bytes = fileType === "docx" ? await minimalDocxBytes()
+      : fileType === "pdf" ? pdfBytes : Buffer.from("mock Office bytes");
     mocks.createFileReadStream.mockImplementation(() => Readable.from([bytes]));
-    const file = { ...baseFile, file_type: fileType, filename, expected_size_bytes: bytes.length };
+    const file = {
+      ...baseFile,
+      file_type: fileType,
+      filename: `contract.${fileType}`,
+      content_type: contentTypeForDocumentType(fileType),
+      expected_size_bytes: bytes.length,
+    };
     const db = scriptedDb([
       { data: { id: "job-1", session_id: baseSession.id, file_id: baseFile.id, attempts: 1, locked_by: "worker-1", claim_token: claimToken }, error: null },
       { data: baseSession, error: null },
@@ -462,13 +472,21 @@ describe("upload processing", () => {
     db.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
       if (name === "renew_upload_processing_job") return { data: true, error: null };
       if (name === "finish_upload_processing_job") {
+        expect(args.p_failure).toBeNull();
         payload = args.p_payload as Record<string, unknown>;
         return { data: { status: "completed" }, error: null };
       }
       throw new Error("unexpected RPC: " + name);
     });
     await processUploadJob(db as never, "job-1", "worker-1");
-    expect(payload).toMatchObject({ kind: "document_create", textless_page_count: expected });
+    expect(payload).toMatchObject({
+      kind: "document_create",
+      textless_page_count: textlessPageCount,
+      pdf_path: fileType === "pdf" ? payload?.source_path
+        : converts ? expect.stringMatching(/^converted-pdfs\//) : null,
+    });
+    expect(mocks.officeFileToPdf).toHaveBeenCalledTimes(converts ? 1 : 0);
+    expect(mocks.uploadFileFromPath).toHaveBeenCalledTimes(converts ? 1 : 0);
     expect(mocks.countPagesWithoutText).toHaveBeenCalledTimes(fileType === "pdf" ? 1 : 0);
   });
 
@@ -599,9 +617,10 @@ describe("upload processing", () => {
         expect(version.size_bytes).toBe(source.content.byteLength);
         expect(version.content_sha256).toBe(createHash("sha256").update(source.content).digest("hex"));
       }
-      // The Word attachment gets the PDF rendition an upload would; a PDF is its own.
-      expect(versions[0].pdf_storage_path).toEqual(expect.stringContaining("converted"));
+      // An attached DOCX keeps its source bytes, and a PDF is its own rendition.
+      expect(versions[0].pdf_storage_path).toBeNull();
       expect(versions[1].pdf_storage_path).toBe(versions[1].storage_path);
+      expect(mocks.officeFileToPdf).not.toHaveBeenCalled();
       expect(stored.find((item) => item.key === versions[2].storage_path)!.content.toString())
         .toContain('schedule.pdf (14 B): imported as document "Deal.eml - Fwd.eml - schedule.pdf"');
 
@@ -1122,10 +1141,10 @@ describe("upload processing", () => {
     const job = { id: "job-1", session_id: baseSession.id, file_id: baseFile.id, attempts: 1,
       locked_by: "worker-1", claim_token: claimToken };
 
-    it("passes the observed baseline to the publish RPC and skips the PDF rendition", async () => {
+    it.each([false, true])("passes the baseline and skips converting a DOCX replacement with generate_pdf=%s", async (generatePdf) => {
       const db = scriptedDb([
         { data: job, error: null },
-        { data: replaceSession, error: null },
+        { data: { ...replaceSession, destination: { ...replaceSession.destination, generate_pdf: generatePdf } }, error: null },
         { data: docxFile, error: null },
         { data: { storage_path: "documents/old.docx", content_sha256: startedFrom }, error: null },
       ]);

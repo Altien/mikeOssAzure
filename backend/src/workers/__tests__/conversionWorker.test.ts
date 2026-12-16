@@ -97,8 +97,8 @@ const JOB = {
     documentId: "doc-1",
     versionId: "ver-1",
     userId: "user-1",
-    storagePath: "uploads/user-1/doc-1.docx",
-    fileType: "docx",
+    storagePath: "uploads/user-1/doc-1.doc",
+    fileType: "doc",
 };
 
 beforeEach(() => {
@@ -112,13 +112,14 @@ beforeEach(() => {
 });
 
 describe("runConversionJob", () => {
-    it("converts, stores the PDF, and flips the document to ready", async () => {
+    it.each(["doc", "ppt"])("converts a legacy %s to PDF and marks it ready", async (fileType) => {
+        const job = { ...JOB, fileType, storagePath: `uploads/user-1/doc-1.${fileType}` };
         downloadFile.mockResolvedValue(new ArrayBuffer(8));
         docxToPdf.mockResolvedValue(Buffer.from("%PDF-1.7 fake"));
         uploadFile.mockResolvedValue(undefined);
         const db = makeDb();
 
-        await runConversionJob(JOB, db as never);
+        await runConversionJob(job, db as never);
 
         expect(uploadFile).toHaveBeenCalledWith(
             "converted-pdfs/user-1/doc-1.pdf",
@@ -130,7 +131,7 @@ describe("runConversionJob", () => {
             update: { pdf_storage_path: "converted-pdfs/user-1/doc-1.pdf" },
             filters: {
                 id: "ver-1",
-                storage_path: JOB.storagePath,
+                storage_path: job.storagePath,
                 document_id: "doc-1",
                 deleted_at: null,
             },
@@ -141,6 +142,31 @@ describe("runConversionJob", () => {
         // stage it reached, on either transport (BullMQ or db_jobs).
         expect(sentry.setOperation).toHaveBeenCalledWith("documents.convert");
         expect(sentry.markStage).toHaveBeenCalledWith("docx-to-pdf");
+    });
+
+    describe.each(["docx", "xlsx", "pptx"])("an older queued %s conversion", (fileType) => {
+        it.each([undefined, true, false])(
+            "skips rendition work with finalizeDocumentStatus=%s",
+            async (finalizeDocumentStatus) => {
+                const db = makeDb();
+
+                await runConversionJob({
+                    ...JOB, fileType, storagePath: `uploads/user-1/doc-1.${fileType}`, finalizeDocumentStatus,
+                }, db as never);
+
+                expect(downloadFile).not.toHaveBeenCalled();
+                expect(docxToPdf).not.toHaveBeenCalled();
+                expect(uploadFile).not.toHaveBeenCalled();
+                expect(enqueueDbJob).not.toHaveBeenCalled();
+                expect(db.calls).toEqual(finalizeDocumentStatus === false ? [] : [
+                    {
+                        table: "documents",
+                        update: { status: "ready", updated_at: expect.any(String) },
+                        filters: { id: JOB.documentId },
+                    },
+                ]);
+            },
+        );
     });
 
     it("reports a non-fatal conversion failure with the converter's own kind", async () => {
@@ -317,7 +343,7 @@ describe("runConversionJob", () => {
         const db = makeDb();
 
         await runConversionJob(
-            { ...JOB, storagePath: "uploads/user-1/superseded.docx" },
+            { ...JOB, storagePath: "uploads/user-1/superseded.doc" },
             db as never,
         );
 
@@ -326,7 +352,7 @@ describe("runConversionJob", () => {
         );
         expect(versionCall?.filters).toEqual({
             id: "ver-1",
-            storage_path: "uploads/user-1/superseded.docx",
+            storage_path: "uploads/user-1/superseded.doc",
             document_id: "doc-1",
             deleted_at: null,
         });

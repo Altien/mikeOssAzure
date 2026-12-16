@@ -32,6 +32,18 @@ vi.mock("../shared/views/PdfView", () => ({
   ),
 }));
 
+vi.mock("../shared/views/DocxView", () => ({
+  DocxView: ({ displayUrl, canEdit, fileActions }: {
+    displayUrl: string;
+    canEdit?: boolean;
+    fileActions?: boolean;
+  }) => (
+    <div data-testid="docx-view" data-can-edit={String(canEdit)} data-file-actions={String(fileActions)}>
+      {displayUrl}
+    </div>
+  ),
+}));
+
 vi.mock("../shared/views/SpreadsheetView", () => ({
   SpreadsheetView: ({
     displayUrl,
@@ -133,7 +145,8 @@ describe("WorkflowAddonPreviewModal", () => {
   });
 
   it.each([
-    ["Precedent.docx", "docx", "pdf-view"],
+    ["Precedent.docx", "docx", "docx-view"],
+    ["Legacy.doc", "doc", "pdf-view"],
     ["Report.pdf", "pdf", "pdf-view"],
     ["Model.xlsx", "xlsx", "spreadsheet-view"],
     ["Deck.pptx", "pptx", "pdf-view"],
@@ -159,6 +172,7 @@ describe("WorkflowAddonPreviewModal", () => {
       );
 
       await user.click(screen.getByRole("button", { name: "Assets" }));
+      expect(screen.queryByTestId(testId)).not.toBeInTheDocument();
       await user.click(
         screen.getByRole("button", {
           name: new RegExp(filename.replace(".", "\\.")),
@@ -168,6 +182,10 @@ describe("WorkflowAddonPreviewModal", () => {
       expect(screen.getByTestId(testId)).toHaveTextContent(
         "/workflow-addons/addon-1/assets/reference-1/display",
       );
+      if (testId === "docx-view") {
+        expect(screen.getByTestId(testId)).toHaveAttribute("data-can-edit", "false");
+        expect(screen.getByTestId(testId)).toHaveAttribute("data-file-actions", "false");
+      }
       expect(screen.getByRole("button", { name: "Back" })).toBeVisible();
 
       await user.click(screen.getByRole("button", { name: "Back" }));

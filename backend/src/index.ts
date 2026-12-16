@@ -35,7 +35,7 @@ import { createPlatformSupabase, createServerSupabase } from "./lib/supabase";
 import { startAllWorkers, stopAllWorkers, WORKER_ROLES, type WorkerRole } from "./workerRuntime";
 import { startRoleThreads, stopRoleThreads } from "./lib/workerRoleThreads";
 import { initSentry } from "./lib/observability/sentry";
-import { getKeyVaultConfig } from "./lib/config";
+import { runtimeSentrySettings } from "./lib/observability/sentrySettings";
 import { failBoot, listenOrFail } from "./lib/processLifecycle";
 import { stopExtractionProcess } from "./lib/extraction/isolated";
 import { flushLlmUsage } from "./lib/llm/usage";
@@ -96,8 +96,8 @@ async function startThread(role: WorkerRole): Promise<ThreadWorker> {
 }
 
 async function start(): Promise<void> {
-  const telemetryDsn = await getKeyVaultConfig("sentry-dsn").catch(() => "");
-  if (telemetryDsn) process.env.SENTRY_DSN = telemetryDsn;
+  // The worker thread inherits this resolved value, including an explicit opt-out.
+  process.env.SENTRY_DSN = (await runtimeSentrySettings(["backend"])).backend;
   initSentry("api");
   await initServerSessionKeys();
   // Fail fast on the document-lifecycle contract (upstream order: before any

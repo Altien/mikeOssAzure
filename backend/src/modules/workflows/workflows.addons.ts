@@ -17,7 +17,7 @@ import { enqueueStorageCleanup } from "../../lib/dbq/enqueue";
 import { chunkArray } from "../../lib/arrays";
 import {
   contentTypeForDocumentType,
-  shouldConvertToPdf,
+  shouldPrecomputePdf,
 } from "../../lib/documentTypes";
 import { contentSha256 } from "../../lib/documentVersions";
 import { convertedPdfKey } from "../../lib/convert";
@@ -142,6 +142,7 @@ export async function loadWorkflowAddonAssetDisplay(
       filename: asset.filename,
       fileType: asset.file_type,
       storagePath: asset.storage_path,
+      nativeDocx: true,
     });
     if (!display) {
       return failure("not_found", "Asset not found in storage");
@@ -282,7 +283,7 @@ export async function importWorkflowAddon(
       );
       createdStoragePaths.push(sourcePath);
       let pdfStoragePath: string | null = null;
-      if (shouldConvertToPdf(asset.file_type)) {
+      if (shouldPrecomputePdf(asset.file_type)) {
         const display = await prepareDocumentDisplay({
           filename: asset.filename,
           fileType: asset.file_type,

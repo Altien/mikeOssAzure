@@ -35,8 +35,11 @@ runs on `http://localhost:3000`.
 
 ### Telemetry
 
-Sentry error reporting is optional and disabled until this deployment supplies
-its own DSN. The backend reads `sentry-dsn` from Key Vault first, then
+Sentry error reporting is off by default. A Microsoft installation administrator
+can opt in under **/install → Optional → Error reporting (Sentry)** and supply
+the organisation's own Sentry Cloud DSNs. Saving replaces the destination list
+in Key Vault (`sentry-settings`). Switching off suppresses older settings too.
+Without this record, the backend reads `sentry-dsn` from Key Vault first, then
 `SENTRY_DSN`; the browser and Word add-in receive their deployment's public,
 write-only DSNs from runtime `/config` (`sentry-frontend-dsn` and
 `sentry-word-dsn` in Key Vault, with `SENTRY_FRONTEND_DSN` and

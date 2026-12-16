@@ -1,6 +1,27 @@
 # Error tracking with Sentry
 
-Sentry is optional and disabled until the deployment configures its own DSN.
+Sentry is optional and off by default. Sign in with Microsoft as an installation
+administrator at `/install`, open **Optional → Error reporting (Sentry)** and
+select **On**. Supply a public Sentry Cloud HTTPS DSN for each project that
+should receive errors. The API and worker share one project. Web and Word have
+separate destinations, visible to clients. Use only projects your organisation
+controls. This sends filtered diagnostics and network metadata outside Azure.
+
+Each save replaces the complete list in one Key Vault secret, `sentry-settings`.
+Re-enter every destination you wish to keep. Blank destinations remain off.
+**Off** stores an empty list and overrides the older secrets and environment
+variables without deleting them. Removing the new secret restores legacy lookup.
+An unreadable or malformed settings record disables reporting on the next
+configuration read. `SENTRY_DISABLED=true` overrides the saved settings on the
+process where it is set. Application Insights is independent.
+
+After changes, restart all backend and worker replicas. Allow the one-minute
+public configuration cache to expire, reload browser tabs and reopen Word
+add-ins. Already running clients and workers can continue using prior settings
+until restarted. A save does not revoke previously issued Sentry keys.
+
+For deployments without a `sentry-settings` record, including installations
+with a manually configured self-hosted Sentry server, legacy lookup still applies.
 The backend API reads `sentry-dsn` from Key Vault first and falls back to
 `SENTRY_DSN`. The worker thread inherits the initialized backend setting; a
 standalone worker reads the same Key Vault secret and fallback. Web and Word
@@ -124,8 +145,8 @@ The web app's browser SDK posts envelopes to the backend tunnel
 `POST /api/monitoring`, not to Sentry directly. Upstream uses a Next
 `/monitoring` route handler, which the static export cannot host. The tunnel
 answers 204 when `SENTRY_DISABLED=true` or no web DSN is configured. Otherwise
-it rewrites the envelope header to the runtime web DSN (`sentry-frontend-dsn`,
-then `SENTRY_FRONTEND_DSN`), applies `SENTRY_ENVIRONMENT`/`SENTRY_INSTALL` to
+it rewrites the envelope header to the runtime web DSN resolved above,
+refuses redirects, applies `SENTRY_ENVIRONMENT`/`SENTRY_INSTALL` to
 event items, and forwards it, refusing envelopes over 1 MiB. The destination
 never comes from the request. `GET /api/monitoring` returns the rule that
 applied (`disabled`, `runtime` or `none`), never the DSN.

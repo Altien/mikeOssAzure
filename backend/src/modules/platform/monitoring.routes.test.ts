@@ -71,6 +71,7 @@ describe("POST /api/monitoring", () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://o777.ingest.us.sentry.io/api/4242/envelope/");
     expect(init.method).toBe("POST");
+    expect(init.redirect).toBe("error");
     expect(init.signal).toBeInstanceOf(AbortSignal);
     expect(parsedLines(new Uint8Array(init.body as ArrayBuffer))).toEqual([
       { dsn: OWN_DSN },
@@ -80,11 +81,18 @@ describe("POST /api/monitoring", () => {
   });
 
   it("uses the Key Vault web DSN before the environment fallback", async () => {
-    vault.mockImplementation(async (name: string) => (name === "sentry-frontend-dsn" ? OWN_DSN : ""));
+    vault.mockImplementation(async (name: string) => (name === "sentry-frontend-dsn" ? OWN_DSN : undefined));
     vi.stubEnv("SENTRY_FRONTEND_DSN", "https://stale@o1.ingest.sentry.io/1");
     fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
     expect((await post(envelope([{ dsn: "x" }, { type: "event" }, {}]))).status).toBe(200);
     expect(fetchMock.mock.calls[0]![0]).toBe("https://o777.ingest.us.sentry.io/api/4242/envelope/");
+  });
+
+  it("never falls back to an old project after an administrator switches reporting off", async () => {
+    vi.stubEnv("SENTRY_FRONTEND_DSN", OWN_DSN);
+    vault.mockResolvedValue(JSON.stringify({ enabled: false }));
+    expect((await post(envelope([{ dsn: "x" }, { type: "event" }, {}]))).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("answers 204 and sends nothing when the deployment is opted out", async () => {

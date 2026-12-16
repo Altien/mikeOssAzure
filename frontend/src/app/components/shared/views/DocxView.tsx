@@ -14,7 +14,7 @@ import { WarningPopup } from "@/app/components/popups/WarningPopup";
 import { viewRoundingClass, type ViewRounding } from "./viewRounding";
 
 const DocxRenderer = lazy(() => import("./EigenpalDocxRenderer"));
-const RENDER_ERROR = "This document could not be displayed. Please download it to view it.";
+const RENDER_ERROR = "This document could not be displayed.";
 const OPEN_ERROR = "This document can't be displayed here. Download it to open it in Word.";
 const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -41,6 +41,8 @@ interface Props {
     defaultMode?: DocxMode;
     canEdit?: boolean;
     toolbarVisible?: boolean;
+    /** Whether this viewer can offer a download. */
+    fileActions?: boolean;
     filename?: string;
     /** Explicit author for standalone previews; app viewers use the signed-in profile. */
     author?: string;
@@ -123,7 +125,7 @@ export function DocxView(props: Props) {
 /** Manage the mounted document editor and its unsaved-change close guard. */
 function DocxViewContent(props: Props & { onAdoptVersion: (versionId: string) => void }) {
     const {
-        documentId, versionId, displayUrl, refetchKey, cacheBytes = true,
+        documentId, versionId, displayUrl, refetchKey, cacheBytes = true, fileActions = true,
         warning, onWarningDismiss, onDownloadReady, onSaveStateChange, rounded = true, onAdoptVersion,
     } = props;
     const [initialMode] = useState<DocxMode>(props.defaultMode ?? "view");
@@ -303,10 +305,10 @@ function DocxViewContent(props: Props & { onAdoptVersion: (versionId: string) =>
         }
     }, [downloading]);
     useEffect(() => {
-        if (readyKey !== renderKey || failedKey === renderKey) return;
+        if (!fileActions || readyKey !== renderKey || failedKey === renderKey) return;
         onDownloadReady?.(download);
         return () => onDownloadReady?.(null);
-    }, [onDownloadReady, readyKey, renderKey, failedKey, download]);
+    }, [fileActions, onDownloadReady, readyKey, renderKey, failedKey, download]);
     const quoteKey = JSON.stringify(props.quotes ?? []);
     useEffect(() => {
         if (surfaceRef.current && readyKey === renderKey && bytes) {
@@ -314,12 +316,14 @@ function DocxViewContent(props: Props & { onAdoptVersion: (versionId: string) =>
         }
     }, [bytes, readyKey, renderKey, quoteKey, props.quoteFocusKey, props.highlightEdit?.key, focusSurface]);
 
-    const renderError = bytes && failedKey === renderKey ? RENDER_ERROR : null;
+    const renderError = bytes && failedKey === renderKey
+        ? RENDER_ERROR + (fileActions ? " Please download it to view it." : "")
+        : null;
     const message = error || renderError;
     // A refused document never opened, so its bytes are all of it. One that
     // failed later, or was refused after taking an edit, may hold edits they
     // lack, so they are not offered.
-    const refusedBytes = !error && renderError && refusedKey === renderKey && changedKey !== renderKey ? bytes : null;
+    const refusedBytes = fileActions && !error && renderError && refusedKey === renderKey && changedKey !== renderKey ? bytes : null;
     const pending = !message && (loading && !bytes || bytes && readyKey !== renderKey);
     return (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -367,7 +371,7 @@ function DocxViewContent(props: Props & { onAdoptVersion: (versionId: string) =>
                     {bytes && (
                         <DocxRenderBoundary key={`${renderKey}:${remounts}`} onError={onError}>
                             <Suspense fallback={null}>
-                                <DocxRenderer bytes={bytes} mode={initialMode} toolbarVisible={props.canEdit === false ? false : props.toolbarVisible} readOnly={props.canEdit === false} filename={props.filename} author={props.author} onChange={onChange} onRevisionsResolved={onRevisionsResolved} onSave={displayUrl ? download : autosave.save} onReady={onReady} onError={onError} onRefused={onRefused} />
+                                <DocxRenderer bytes={bytes} mode={initialMode} toolbarVisible={props.canEdit === false ? false : props.toolbarVisible} readOnly={props.canEdit === false} filename={props.filename} author={props.author} onChange={onChange} onRevisionsResolved={onRevisionsResolved} onSave={displayUrl ? (fileActions ? download : undefined) : autosave.save} onReady={onReady} onError={onError} onRefused={onRefused} />
                             </Suspense>
                         </DocxRenderBoundary>
                     )}

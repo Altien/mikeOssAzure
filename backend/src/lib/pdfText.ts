@@ -436,7 +436,7 @@ export async function extractPdfTextForModel(buf: ArrayBuffer): Promise<string> 
 export async function extractLegacyOfficeText(
   raw: ArrayBuffer,
 ): Promise<string> {
-  const pdfBuf = await docxToPdf(Buffer.from(raw));
+  const pdfBuf = await docxToPdf(Buffer.from(raw), { legacyOnly: true });
   return extractPdfText(
     pdfBuf.buffer.slice(
       pdfBuf.byteOffset,

@@ -725,7 +725,7 @@ export function sentryConfiguration(
   // Upstream divergence (sync-log: 3bcac35a): upstream also reads
   // MIKE_BUILD_SENTRY_DISABLED/DSN, defaults a fork bakes into its published
   // GHCR image. Dev publishes no such image and keeps the DSN runtime-only
-  // (Key Vault `sentry-dsn`, then SENTRY_DSN), so no baked fallback here.
+  // (resolved by sentrySettings before startup), so no baked fallback here.
   // A development build stays off unless a DSN is set on purpose; with no
   // baked DSN, SENTRY_SOURCE_RUN_IS_INSTALL only changes the environment and
   // build_mode labels of a source run that has a DSN.

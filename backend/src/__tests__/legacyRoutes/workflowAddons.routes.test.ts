@@ -225,7 +225,7 @@ describe("workflow add-on catalog routes", () => {
     expect(downloadFile).toHaveBeenCalledWith(
       "mike-workflows/c0a7a1e1-0000-4000-8000-000000000001/precedent.docx",
     );
-    expect(uploadFile).toHaveBeenCalledTimes(2);
+    expect(uploadFile).toHaveBeenCalledTimes(1);
     expect(insertedDocuments).toEqual([
       expect.objectContaining({
         workflow_id: "workflow-1",
@@ -238,12 +238,10 @@ describe("workflow add-on catalog routes", () => {
         filename: "Precedent.docx",
         file_type: "docx",
         version_number: 1,
-        pdf_storage_path: expect.stringMatching(
-          /^converted-pdfs\/u1\/.+\.pdf$/,
-        ),
+        pdf_storage_path: null,
       }),
     ]);
-    expect(docxToPdf).toHaveBeenCalledOnce();
+    expect(docxToPdf).not.toHaveBeenCalled();
   });
 
   it("answers a fixed 500 for a failed asset copy and reports it once, with the cause", async () => {
@@ -303,6 +301,22 @@ describe("workflow add-on catalog routes", () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+
+  it("streams original DOCX bytes to the read-only native add-on viewer", async () => {
+    const addonId = "c0a7a1e1-0000-4000-8000-000000000001";
+    from.mockImplementation((table: string) => singleQueryReturning(
+      table === "mike_workflows"
+        ? { id: addonId, type: "assistant" }
+        : { id: "reference-1", filename: "File.docx", file_type: "docx", storage_path: "asset.docx" },
+    ));
+    const response = await request(app)
+      .get(`/workflow-addons/${addonId}/assets/reference-1/display`)
+      .responseType("blob");
+    expect(response.status).toBe(200);
+    expect(response.headers["content-type"]).toContain("wordprocessingml.document");
+    expect(response.body).toEqual(Buffer.from("reference"));
+    expect(docxToPdf).not.toHaveBeenCalled();
   });
 
   it("streams an add-on asset and converts presentations for PdfView", async () => {

@@ -25,7 +25,7 @@ import { creatorScopedAllowed } from "../../lib/access";
 import { can, DOCUMENT_EDIT_FORBIDDEN } from "../../lib/permissions";
 import {
     documentSuffix,
-    shouldConvertToPdf,
+    shouldPrecomputePdf,
 } from "../../lib/documentTypes";
 import { deleteDocumentAndVersionFiles, type Db } from "./documents.shared";
 import { canManageDocument, ensureDocumentAccess } from "./documents.access";
@@ -225,7 +225,7 @@ export async function createVersionFromDocument(
     let deferConversion = false;
     if (suffix === "pdf") {
         pdfStoragePath = key;
-    } else if (!active.pdf_storage_path && shouldConvertToPdf(suffix)) {
+    } else if (!active.pdf_storage_path && shouldPrecomputePdf(suffix)) {
         // Only reached when the source has no rendition to copy — this is the
         // one branch of the copy flow that pays for LibreOffice, so it's the
         // branch the conversion queue takes over when the flag is on.
@@ -233,7 +233,7 @@ export async function createVersionFromDocument(
             deferConversion = true;
         } else {
             try {
-                const pdfBuf = await docxToPdf(Buffer.from(bytes));
+                const pdfBuf = await docxToPdf(Buffer.from(bytes), { legacyOnly: true });
                 const pdfKey = convertedPdfKey(userId, documentId, versionSlug);
                 await uploadFile(
                     pdfKey,

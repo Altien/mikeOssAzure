@@ -8,12 +8,11 @@
 // deployment's environment/install stamped on, GET answers the rule.
 //
 // This is not an open relay. The destination comes from the server's own
-// configuration (Key Vault `sentry-frontend-dsn`, then SENTRY_FRONTEND_DSN,
-// the DSN GET /config serves), never from the request; the client's envelope
+// configuration (the DSN GET /config serves), never from the request. The client's envelope
 // header is overwritten with that DSN. Nothing in the envelope is logged or
 // stored.
 import { Router, type Request } from "express";
-import { getKeyVaultConfig } from "../../lib/config";
+import { runtimeSentrySettings } from "../../lib/observability/sentrySettings";
 import {
     MAX_ENVELOPE_BYTES,
     browserReportBudget,
@@ -26,10 +25,10 @@ import {
 export const monitoringRouter = Router();
 
 async function tunnelEnv(): Promise<TunnelEnv> {
-    const vaultDsn = await getKeyVaultConfig("sentry-frontend-dsn").catch(() => "");
+    const settings = await runtimeSentrySettings(["frontend"]);
     return {
         SENTRY_DISABLED: process.env.SENTRY_DISABLED,
-        SENTRY_FRONTEND_DSN: vaultDsn || process.env.SENTRY_FRONTEND_DSN,
+        SENTRY_FRONTEND_DSN: settings.frontend,
         SENTRY_ENVIRONMENT: process.env.SENTRY_ENVIRONMENT,
         SENTRY_INSTALL: process.env.SENTRY_INSTALL,
         SENTRY_MAX_REPEAT_EVENTS_PER_DAY: process.env.SENTRY_MAX_REPEAT_EVENTS_PER_DAY,
@@ -89,6 +88,7 @@ monitoringRouter.post("/", async (req, res) => {
     try {
         const upstream = await fetch(decision.url, {
             method: "POST",
+            redirect: "error",
             signal: AbortSignal.timeout(10_000),
             headers: { "Content-Type": "application/x-sentry-envelope" },
             body: envelope.buffer.slice(

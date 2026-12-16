@@ -42,3 +42,35 @@ export function extractionLauncher(platform: NodeJS.Platform = process.platform)
 export function extractionIsolated(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.EXTRACTION_ISOLATION !== "off";
 }
+
+/**
+ * The user the parser child runs as (EXTRACTION_USER_ID, a numeric id that is
+ * also its group), or null to run it as the backend's own user. A separate
+ * user cannot read the backend's environment from /proc/<pid>/environ.
+ */
+export function extractionUserId(env: NodeJS.ProcessEnv = process.env): number | null {
+  const raw = env.EXTRACTION_USER_ID?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return null;
+  const id = Number(raw);
+  // What chown and spawn accept as an id.
+  return id > 0 && id <= 2_147_483_647 ? id : null;
+}
+
+export function extractionRequiresJail(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.SOFFICE_JAIL_DIR?.trim()) || env.MIKE_REQUIRE_CONVERSION_JAIL === "1";
+}
+
+export function packagedExtractionConfigurationError(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  backendUserId: number | null = process.getuid?.() ?? null,
+): string | null {
+  if (env.MIKE_REQUIRE_CONVERSION_JAIL === "1" && (platform !== "linux" || !env.SOFFICE_JAIL_DIR?.trim())) {
+    return "MIKE_REQUIRE_CONVERSION_JAIL is set: document extraction requires Linux and SOFFICE_JAIL_DIR (docs/deployment.md).";
+  }
+  if (platform !== "linux" || !extractionRequiresJail(env)) return null;
+  if (!extractionIsolated(env) || extractionUserId(env) === null || backendUserId !== 0) {
+    return "SOFFICE_JAIL_DIR is set: document extraction requires a root backend, parser isolation enabled, and a valid non-root EXTRACTION_USER_ID (docs/deployment.md).";
+  }
+  return null;
+}

@@ -11,6 +11,7 @@ import { configRouter } from "./config.routes";
 
 afterEach(() => {
   vault.mockReset();
+  vi.unstubAllEnvs();
   delete process.env.SENTRY_FRONTEND_DSN;
   delete process.env.SENTRY_WORD_DSN;
 });
@@ -18,7 +19,8 @@ afterEach(() => {
 it("serves only deployment-configured public Sentry DSNs, vault first", async () => {
   const app = express().use("/config", configRouter);
   vault.mockImplementation(async (name: string) =>
-    name === "sentry-frontend-dsn" ? "https://frontend@example.invalid/1" : "https://word@example.invalid/2",
+    name === "sentry-frontend-dsn" ? "https://frontend@example.invalid/1" :
+      name === "sentry-word-dsn" ? "https://word@example.invalid/2" : undefined,
   );
   process.env.SENTRY_FRONTEND_DSN = "https://stale@example.invalid/3";
   const configured = await request(app).get("/config").expect(200);
@@ -31,6 +33,19 @@ it("serves only deployment-configured public Sentry DSNs, vault first", async ()
   const disabled = await request(app).get("/config").expect(200);
   expect(disabled.body.sentryDsn).toBe("");
   expect(disabled.body.wordSentryDsn).toBe("");
+});
+
+it("publishes only the two client destinations and honors the deployment kill switch", async () => {
+  const app = express().use("/config", configRouter);
+  const dsn = (id: number) => `https://${"a".repeat(32)}@o1.ingest.us.sentry.io/${id}`;
+  vault.mockResolvedValue(JSON.stringify({ enabled: true, backend: dsn(1), frontend: dsn(2), word: dsn(3) }));
+  vi.stubEnv("SENTRY_DISABLED", "false");
+  const configured = await request(app).get("/config").expect(200);
+  expect(configured.body).toMatchObject({ sentryDsn: dsn(2), wordSentryDsn: dsn(3) });
+  expect(configured.text).not.toContain(dsn(1));
+  vi.stubEnv("SENTRY_DISABLED", "true");
+  const disabled = await request(app).get("/config").expect(200);
+  expect(disabled.body).toMatchObject({ sentryDsn: "", wordSentryDsn: "" });
 });
 
 it("serves the image's release identity for the browser SDK", async () => {
